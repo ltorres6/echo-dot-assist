@@ -18,7 +18,9 @@
 // them from init (init.openthread.rc: user openthread, capabilities NET_RAW NET_ADMIN), and nothing else of root's.
 // -C: the same, where CMD is to start without them when the kernel cannot give them (said on stderr): the copy of
 // ledcontroller (main.sh ledc_start) asks for WAKE_ALARM, which stock's has as a file capability; a file capability
-// would make the exec secure and lose LD_PRELOAD, an ambient one does not.
+// would make the exec secure and lose LD_PRELOAD, an ambient one does not.  Not with -r: a real group other than the
+// effective one makes the kernel take the exec for a set-id one, which clears the ambient set (measured on the Echo
+// Dot 4, 2026-12-08: CapAmb 0 after the exec; hassmic's PTP ports come from root's plugin launcher for that).
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -98,6 +100,11 @@ int main(int argc, char **argv)
          * ambient (it needs the bit permitted and inheritable).  Any failure ends here: a program that was meant to
          * have them must not start without them and fail in odd ways later */
         struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+        for (int c = 0; c < 64; c++)            /* -C: one the bounding set lacks would fail the capset for all */
+            if (soft & (1ull << c) && prctl(PR_CAPBSET_READ, c, 0, 0, 0) != 1) {
+                fprintf(stderr, "runas: capability %d not in the bounding set: starts without it\n", c);
+                keep &= ~(1ull << c);
+            }
         uint32_t lo = (uint32_t)keep, hi = (uint32_t)(keep >> 32);
         struct __user_cap_data_struct d[2] = { { lo, lo, lo }, { hi, hi, hi } };
         if (syscall(SYS_capset, &h, d)) { perror("runas: capset"); return 1; }

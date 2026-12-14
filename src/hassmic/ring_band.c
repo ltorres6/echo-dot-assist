@@ -36,6 +36,7 @@
 #include "ringdesign.h"
 #include "screen.h"
 #include "afe_parcel.h"
+#include "logread.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -577,7 +578,7 @@ static void screen_timeout(int ms)
     char v[16]; snprintf(v, sizeof v, "%d", ms);
     char *argv[] = { "/system/bin/settings", "put", "system", "screen_off_timeout", v, NULL };
     run_quiet(argv);
-    fprintf(stderr, "band: the screen sleeps after %d s\n", ms / 1000);
+    LOGT(LOG_LIGHTS, "band: the screen sleeps after %d s\n", ms / 1000);
 }
 
 static const char *dex_path(void)
@@ -738,15 +739,15 @@ static void *band_thread(void *arg)
                Not while the timeout is the UI's (the clock: NEVER here), which hears it as "mo" itself */
             int mv = screen_motion(), dnd = core_dnd(-1) > 0;
             if (mv && !moved && !dnd && screen_motion_wake(-1) > 0) {
-                if (screen_slept()) fprintf(stderr, "band: motion, the screen left dark (put out from the drawer)\n");
+                if (screen_slept()) LOGT(LOG_LIGHTS, "band: motion, the screen left dark (put out from the drawer)\n");
                 else if (screen_interactive() != 1) {
-                    fprintf(stderr, "band: motion wakes the screen\n");
+                    LOGT(LOG_LIGHTS, "band: motion wakes the screen\n");
                     last_wake = now; screen_wake(); /* (WAKE_EVERY: a pattern's wake right after waits) */
                 }
             }
             int hold = mv && !dnd && screen_motion_keep(-1) > 0 && t != NEVER_MS;
             if (hold != motion_held)
-                fprintf(stderr, "band: motion %s\n", hold ? "keeps the screen on" : !mv ? "no more: the timeout from now"
+                LOGT(LOG_LIGHTS, "band: motion %s\n", hold ? "keeps the screen on" : !mv ? "no more: the timeout from now"
                         : "holds the screen no more (the clock's turn, Do not disturb or switched off): the timeout from now");
             if ((hold && now >= motion_act) || (motion_held && !hold)) {
                 screen_activity();                  /* (a dark screen stays asleep under it: checkers, 2026-11-12) */
@@ -984,7 +985,18 @@ void ring_unset(const char *pattern)
     pthread_mutex_unlock(&lock);
 }
 
+int ring_pattern_active(const char *pattern)
+{
+    int i = find(pattern, NULL);
+    if (i < 0) return 0;
+    pthread_mutex_lock(&lock);
+    int active = act[i].on && (act[i].ms < 0 || now_ms() < act[i].at + act[i].ms);
+    pthread_mutex_unlock(&lock);
+    return active;
+}
+
 void ring_tick(void) {}
+int ring_follows_beam(void) { return 0; }      /* two microphones tell directions apart too poorly */
 
 void ring_light_live(int on) { (void)on; }     /* the band has no live ring (ringlive.h) */
 int ring_live_acs(void) { return 0; }

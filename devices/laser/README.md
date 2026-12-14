@@ -6,7 +6,7 @@ record][firmware], `update-kindle-laser_mt8512-NS6575_user_8349_0013323246980.bi
 126850620 bytes, SHA-256 `a117deba…f88218f`.
 
 **Status (2026-11-27): installed on one unit and working as a voice satellite.** That
-Echo was rooted and installed with Firebreak's laser route, from a firmware bundle with
+Echo was rooted and installed with the laser route of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), from a firmware bundle with
 this port baked in (laser-os-builder `--port`); the same build had run on it before from
 a trial deploy. On its first boot the overlay came up, Alexa was switched off, the
 egress lockdown applied, the ring's animations installed, and hassmic started,
@@ -44,7 +44,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   page's Thread & Zigbee page runs our own border router or router there, our own Zigbee coordinator (for ZHA or
   Zigbee2MQTT) or router ([docs/zigbee.md](../../docs/zigbee.md)), or hands the radio to Zigbee2MQTT
   ([docs/re-thread.md](../../docs/re-thread.md), the guide's
-  [Thread and Zigbee](../../docs/GUIDE.md#thread-and-zigbee-echo-4)). The radio program under them is ours by
+  [Thread and Zigbee](https://github.com/Gamer92000/echo-dot-assist/wiki/Thread-and-Zigbee)). The radio program under them is ours by
   default (gprcp: OpenThread's RCP on Qorvo's library, transmit security and timing in software), Amazon's ot-rcp on
   request. On the first unit (2026-11-27): a border router of its own, leader with border routing, SRP and the
   border agent, Home Assistant's own client library (python-otbr-api 3.1.0) against it, and Zigbee2MQTT's zoh stack
@@ -58,7 +58,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   `gpio-privacy` driver for the mute latch and its button.
 - **USB**: no connector. It comes out on three of the six large round test pads
   printed `TM1` to `TM6` (GND on `TM6`, D+ on `TM1`, D− on `TM2`): wired up in
-  [the second step](#2-wire-usb) below, the same wires Firebreak's route needs.
+  [the second step](#2-wire-usb) below, the same wires gamer-firebreak's route needs.
 
 ## Read this first
 
@@ -66,7 +66,7 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
   writes only slot B (the rooted 8349 system, stock boot image and loader) and selects it;
   it never touches slot A, the TEE (`tee1`, `tee2`) or the LK, and it does not require the
   Echo to be on 8349. Whether an older TEE runs the 8349 system is not analysed, here or
-  in [Firebreak's laser guide](https://github.com/Gamer92000/firebreak/blob/main/docs/laser.md).
+  in [gamer-firebreak's laser guide](https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/laser.md).
   The ways it could fail that are known are recoverable: an older bootloader could refuse
   the 8349 loader in the preloader window (nothing is written, and you are back where you
   started), or slot B could fail to boot (slot A is untouched, and `firebreak unlock
@@ -75,9 +75,9 @@ rollback. Like the Echo Dot 5, it works by hand and has no guided setup yet.
 - **Never let the Echo update.** An update moves it off 8349, which the rest of this page is
   pinned to: do not set it up with the Alexa app, and keep it off Wi-Fi until the install is
   done.
-- **Read Firebreak's laser guide before the first flash**, and take its warning
+- **Read gamer-firebreak's laser guide before the first flash**, and take its warning
   seriously: it opens with how a wrong loader image bricks this Echo.
-  [firebreak/docs/laser.md](https://github.com/Gamer92000/firebreak/blob/main/docs/laser.md).
+  [firebreak/docs/laser.md](https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/laser.md).
 - **Keep the wires on.** The preloader's USB window is the way in when nothing else
   boots; `firebreak unlock --device laser --select-a` is the way back to stock slot A.
 - **Only data and ground go on the USB pads.** The Echo runs on its own adapter.
@@ -98,14 +98,14 @@ Besides the [general requirements](../../README.md#requirements) of the project:
 
 ```sh
 git clone https://github.com/Gamer92000/echo-dot-assist
-git clone https://github.com/Gamer92000/firebreak
+git clone https://github.com/Gamer92000/gamer-firebreak
 git clone https://github.com/Gamer92000/laser-os-builder
 ```
 
-Once, in the firebreak checkout (always run it from there as `uv run firebreak`):
+Once, in the gamer-firebreak checkout (always run it from there as `uv run firebreak`):
 
 ```sh
-cd firebreak
+cd gamer-firebreak
 uv sync
 sudo install -m 644 contrib/73-laser.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -153,22 +153,10 @@ Leave the cable's +5 V (red) wire unconnected and insulated: the Echo runs on it
 adapter. Insulate the joints, route the wires out, and plug the USB end into the PC.
 Leave them on after the install: the preloader's window is the way back when nothing
 else boots. `TM10` and `TM11` are the LED chips' I2C, not a console: this board has no
-UART.
+UART. Leave the Echo's power unplugged from here on: the install says when to connect
+it.
 
-### 3. Find the USB serial
-
-Power the Echo on while holding the **action button**: it starts its fastboot, and
-`fastboot devices` shows the **USB serial**. Keep it in a variable for the steps below,
-in the same terminal (or set it again in a new one):
-
-```sh
-fastboot devices
-export LASER_SERIAL=REPLACE_WITH_USB_SERIAL
-```
-
-Unplug the power again afterwards: the install asks for it.
-
-### 4. Build this port's update bundle
+### 3. Build this port's update bundle
 
 In this checkout (echo-dot-assist), right before the OS bundle in the next step, so it
 cannot go stale: a stale `build/laser/hassmic.bundle` bakes a stale port, and the
@@ -188,7 +176,7 @@ needs unpacking: [DEVELOPMENT.md](../../DEVELOPMENT.md)). It signs the bundle wi
 builder bakes in) when there is none. Back `secrets/update.key` up somewhere safe: it
 signs every future update and opens adb over Wi-Fi.
 
-### 5. Build the OS bundle
+### 4. Build the OS bundle
 
 In the laser-os-builder checkout. `--port` bakes this port into the system image, with
 its SELinux rules, so the Echo boots hassmic instead of Alexa. The build's system step
@@ -200,7 +188,6 @@ sudo python3 -m laser_os.build \
   --images "$PWD/work/inputs/images" \
   --adbd "$PWD/work/inputs/adbd" \
   --policy "$PWD/work/inputs/magiskpolicy32" \
-  --serial "$LASER_SERIAL" \
   --port "$(realpath ../echo-dot-assist)" \
   --output "$PWD/work/bundle"
 ```
@@ -208,17 +195,16 @@ sudo python3 -m laser_os.build \
 The build refuses an output folder that already exists: use a new `--output` (or remove
 the old one) when you rebuild.
 
-### 6. Unlock and install
+### 5. Unlock and install
 
-From the firebreak checkout. Read-only first: it loads the loader into RAM through the
+From the gamer-firebreak checkout. Read-only first: it loads the loader into RAM through the
 preloader's window, checks what answered, and practises the rescue move with nothing
 written.
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak unlock --device laser \
   --bundle ../laser-os-builder/work/bundle \
-  --serial "$LASER_SERIAL" \
   --check
 ```
 
@@ -226,8 +212,7 @@ Then the install itself, following the power prompts:
 
 ```sh
 uv run firebreak unlock --device laser \
-  --bundle ../laser-os-builder/work/bundle \
-  --serial "$LASER_SERIAL"
+  --bundle ../laser-os-builder/work/bundle
 ```
 
 It writes the rooted system, the stock boot image and the verity-gated loader to slot
@@ -236,6 +221,11 @@ and it checks the booted system itself before it says it is done: slot B booted,
 root adb, SELinux enforcing, and no adb network listener (USB only). If slot B does not
 come up, `firebreak unlock --device laser --select-a` (the [Going back to
 stock](#going-back-to-stock) command) selects slot A again.
+
+No step needs the Echo's USB serial: one bundle serves every Echo, and gamer-firebreak reads
+the serial from the loader it starts in the Echo and finds the Echo by it over adb
+afterwards. `--serial` only names the Echo beforehand, for when other devices are on
+USB.
 
 Done on one unit on 2026-11-26, end to end: the check (the window, the loader's
 identity, the rescue rehearsal) and the install. The first boot takes four and a half
@@ -246,7 +236,7 @@ switched off. The ring then shows the setup spinner. Later boots skip the instal
 ## After the install
 
 As on the other models: set the Echo up from a phone
-([Improv](../../docs/GUIDE.md#setting-up-from-a-phone)) and adopt it in Home
+([Improv](https://github.com/Gamer92000/echo-dot-assist/wiki/Setting-up-from-a-phone)) and adopt it in Home
 Assistant. After the install the Echo advertises for it ("improv: not set up and no
 network: advertising, open to any phone" in `/data/local/hassmic/boot.log`); setup
 from a phone worked on the first unit (2026-11-27). Its settings page is on port 28931.
@@ -257,7 +247,7 @@ pointer to this README.
 `secrets/update.key` the install bundle was signed with: `git pull`, then
 `DEVICE=laser scripts/ota-push.sh <echo-ip>` — the `DEVICE` matters, the default is
 another model. On a commit GitHub has built, nothing compiles; on your own unpublished
-commits it builds here and needs the toolchain [step 4](#4-build-this-ports-update-bundle)
+commits it builds here and needs the toolchain [step 3](#3-build-this-ports-update-bundle)
 names. Or pick an update channel on the settings page, which fetches the same signed
 bundles from GitHub. An update only replaces the port on slot B; it never touches slot
 A, the loader or the TEE, so it cannot move the Echo off build 8349.
@@ -267,10 +257,9 @@ A, the loader or the TEE, so it cannot move the Echo off build 8349.
 Slot A is never written. This selects it again, through the preloader's window:
 
 ```sh
-cd ../firebreak
+cd ../gamer-firebreak
 uv run firebreak unlock --device laser \
   --bundle ../laser-os-builder/work/bundle \
-  --serial "$LASER_SERIAL" \
   --select-a
 ```
 

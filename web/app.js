@@ -104,6 +104,7 @@ const ICONS = {
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  thermo: '<path d="M14 14.8V4.5a2 2 0 0 0-4 0v10.3a4 4 0 1 0 4 0z"/><path d="M12 10v6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   sparkle: '<path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8z"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
@@ -213,7 +214,7 @@ const PAGES = [
   { id: 'echos', title: 'Echos', icon: 'net', nav: 'All your Echos', always: true, intro: 'Your Echos find each other on the local network and share a key, so nothing else on the network can join them or silence them. This runs with arbitration off too: it is also how this page finds your other Echos.' },
   { id: 'compare', title: 'Compare & copy', icon: 'table', nav: 'All your Echos', always: true, intro: 'Your Echos side by side. Click the value you want and it goes to the other Echos in that row, from whichever Echo has it; click another one to turn it around. Nothing changes until you press Apply.' },
   { id: 'models', title: 'Models', icon: 'box', nav: 'All your Echos', always: true, intro: 'Amazon\'s extra wake words and models, microWakeWord\'s models and your light ring designs: fetched, copied between Echos, kept on file.' },
-  { id: 'system', title: 'System', icon: 'sliders', nav: 'This Echo\'s system', groups: ['System'], always: true, intro: 'This Echo\'s name and network, updates, backups and troubleshooting.' },
+  { id: 'system', title: 'System', icon: 'sliders', nav: 'This Echo\'s system', groups: ['System', 'Log'], always: true, intro: 'This Echo\'s name and network, updates, backups and troubleshooting.' },
 ];
 const BRIGHTNESS = ['screen_brightness_auto', 'screen_brightness', 'screen_brightness_adjust', 'screen_adaptive_colour'];      // the Show's backlight, and its colour where Fire OS has that
 const WORDS = ['screen_text', 'screen_text_seconds', 'screen_timers'];            // the screen UI's words.c
@@ -225,7 +226,7 @@ const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 's
 // The cards of a settings page: [title, settings...].  A setting not named here (a new one, or a model's own) comes
 // last, in a card of its own, so nothing is ever lost from the page
 const LAYOUT = {
-  voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute and wake sound removal', 'mute', 'do_not_disturb', 'wake_sound_removal'],
+  voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute', 'mute', 'do_not_disturb'], ['Wake sound', 'wake_sound', 'wake_sound_removal'],
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
@@ -236,7 +237,7 @@ const LAYOUT = {
 const HELP = {
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },
-  wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before.' },
+  wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Automatic plays it only when you pause after the wake word: go straight on and there is no tone, so none of its echo reaches speech-to-text; wait, and it comes about a second after the word while the Echo listens on. Speak very quietly and it may play over you, but nothing is cut off. The action button and follow-up questions keep their tone. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before.' },
   sound_touch: { help: 'The tone when the action button starts listening. Off keeps the sound you chose.' },
   sound_mics_off: { help: 'The tone when the microphones go off. The ring still shows it. Off keeps the sound you chose.' },
   sound_mics_on: { help: 'The tone when the microphones come back on. Off keeps the sound you chose.' },
@@ -283,6 +284,20 @@ const HELP = {
   bluetooth_announcement_language: { help: 'The language of those sentences. Home Assistant does not tell the Echo which language your voice assistant speaks, so pick the one that matches its voice.' },
   sendspin_unpaired: { help: 'Lets any Music Assistant server on the network play here without pairing. Off: only a server given this Echo\'s "Sendspin pairing token" (a diagnostic entity in Home Assistant) may play.' },
   https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Plain http:// addresses are not affected.' },
+  log_words: { help: "Whether the log keeps what was said to the Echo and what it answered, and the other words and names people give (timers, Wi-Fi networks, Bluetooth devices, light ring designs, the addresses of what it plays). Off (the default): such a line says only how long the text was, \"transcript: (23 characters, not logged)\", so you can still see when the Echo was spoken to, but not what was said. The log stays on the Echo for days, across restarts. On: written whole, which helps when a request is understood wrong. Lines with the same words that a part's detail adds (below) follow this switch as well. In the settings file: a choice for the household." },
+  log_requests: { help: "Every step of a request: the wake word's level and score, where the request starts, the microphone's gain, whisper detection, the end of the request, sounds played, the states the Echo goes through, stop and barge-in. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_arbitration: { help: "How Echos decide which one answers (every round, claim and score), the network of Echos, Drop In's signalling and call audio (a plugin's call: under Plugins), ducking for other Echos. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_music: { help: "Sendspin's streams, their sync and drift, media Home Assistant plays, the music sources taking turns, and every volume change. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_bluetooth: { help: "The Bluetooth proxy's scans and connections, phones and speakers over A2DP, phone calls (the exchange with the phone, the call's microphone). Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_network: { help: "Home Assistant's connections coming and going (ESPHome and Wyoming), the clock and time from the internet, mDNS, the look for updates, the Thread and Zigbee radio's links. Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_plugins: { help: "What the plugin broker, the store and the plugin index do in detail: messages, ports, connections, music and calls of plugins. A plugin's own lines are always kept (with \"Words and names in the log\" off, those of a plugin that hears requests or calls keep only how long each part was). Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  log_lights: { help: "The light ring's patterns, the live ring, the Show's band and screen, Music Assistant's API for the screen, and the sensors (Wi-Fi and ultrasound motion, sound detection's every window). Detail is for looking into trouble: switch on the part you are looking into, make it happen again, then open the log. It goes off again by itself a day after the last part was switched on, so it does not fill the log and wear the Echo's storage for months. Only this Echo: not in the settings file." },
+  internet_time: { help: 'A Dot has no battery for its clock: after every power cut it starts at 1970, and only Home Assistant sets it, over the ESPHome link once it has given the Echo its encryption key (Home Assistant 2026.8 and later do that by themselves), within seconds of connecting. Over Wyoming, or while Home Assistant cannot reach the Echo, nothing does, and then every certificate looks "not yet valid": online updates, the plugin index, Download from Amazon, https:// media and Music Assistant over https:// fail, and the log counts seconds since start. On: the Echo asks an NTP server (pool.ntp.org, or the one under Time server) whenever Home Assistant has not given it the time since it started, and again every 6 hours. Home Assistant\'s time always wins: once it comes, nothing else is asked. NTP has no signature, so someone on the network path to the server could set the Echo\'s clock wrong, and with it which certificates count as valid; Home Assistant\'s time comes over its encrypted link. The plugin index keeps going by Home Assistant\'s time alone. Off by default. The Echo needs to reach the server on UDP port 123.',
+    status: () => { const c = state.clock; if (!c || !c.on) return null;
+      return c.state === 'failed' ? h('div', { class: 'callout bad' }, icon('warn'), h('p', {}, 'No time from the server: ', h('code', {}, c.error)))
+        : c.state === 'ha' ? h('p', { class: 'help' }, 'Home Assistant gave the time: nothing is asked of the server.')
+        : c.from === 'ntp' ? h('p', { class: 'help' }, `The clock was set from ${c.server || c.default}.`)
+        : h('p', { class: 'help' }, `Asking ${c.server || c.default}…`); } },
   wifi_roaming: { help: 'Where your Wi-Fi has several access points under one name (a mesh, or a router with repeaters), the Echo moves to a stronger one when its signal stays weak: under -70 dBm for half a minute, to one at least 8 dB stronger and no weaker than -67 dBm. It first asks the access point where to go, where the access point offers that (802.11v), then looks for itself on the channels your network was seen on. The move takes about a quarter of a second and keeps the Echo\'s address. Without it the Echo stays on the access point it joined, however weak, until the link breaks. The Wi-Fi row above shows the access point it is on and its last moves. On by default. Off: it stays where it joined.' },
   kiosk_internet: { help: 'Kiosk Satellite may reach the internet while this is on: for its own updates and for web pages it shows (iframes, dashboards). Only that app gets out: the Echo\'s own voice satellite stays on your network except for what it needs, and Amazon\'s software stays cut off. Off: it reaches your network only, so it shows Home Assistant but cannot update itself or load outside pages. On by default. Takes effect within seconds.' },
   kiosk_mic: { help: 'Lets the Kiosk Satellite app use the microphone, for an app plugin that talks, such as a doorbell\'s two-way talk. The Echo\'s own voice satellite keeps listening for the wake word and answers during such a call. In the plugin, pick "Voice communication": that source has its own processing with echo cancellation. "Automatic" picks "Camcorder" first, and that and "Voice recognition" open but give the plugin silence. Off by default. Turning it off closes the app; the Echo opens it again by itself, within half a minute. This switch sets Android\'s permission. It is no wall against the app itself: the update helper gives it the power of an adb shell, so install only an app you trust.' },
@@ -298,13 +313,14 @@ const HELP = {
         h('button', { class: 'link', onclick: () => { updCheck.why = ''; paintStatus('online_updates'); } }, 'Dismiss')))
       : null; } },
 
-  arbitration: { icon: 'net', ha: ['Arbitration peers'], help: 'When several Echos hear the wake word, only the one that heard you best answers; the others stay silent and dark. Only devices listening for the same wake word compete. Off: this Echo answers every wake word it hears.',
+  arbitration: { icon: 'net', ha: ['Arbitration peers'], help: 'When several Echos hear the wake word, only the one that heard you best answers; the others stay silent. Only devices listening for the same wake word compete. Off: this Echo answers every wake word it hears.',
     status: () => {
       const a = state.arbitration; if (!a || !a.arbitrates || a.mode !== 'kiosk') return null;
       if (!a.kiosk_port) return h('p', { class: 'f-bad' }, icon('warn'), h('span', {}, 'Port 2330 could not be opened, so this Echo answers every wake word. The Echo\'s log (boot.log) says why.'));
       return h('p', { class: 'f-model' }, a.kiosk_heard_s == null ? 'No claim from another Kiosk Satellite device heard yet.'
         : `Last claim from another Kiosk Satellite device: ${a.kiosk_heard_s < 90 ? a.kiosk_heard_s + ' s' : Math.round(a.kiosk_heard_s / 60) + ' min'} ago.`);
     } },
+  wake_clips: { help: 'Keeps a clip of what the wake word engine heard before each wake word: the 7 seconds before the word ended and half a second after it, as the engine got it (before the Echo raises the level for speech-to-text). Amazon\'s near misses get one too. Listen to them below, or save them all to train a wake word model of your own against its false wakes. The newest 50 are kept, none longer than 7 days. They stay on this Echo: nothing sends them anywhere, only an approved browser can read them, and exports and copies leave them out. A clip can hold whatever was said in the room in those seconds. Off by default; switched off, the clips there stay until you delete them or they are a week old.' },
   wake_word_adaptation: { help: 'The Echo learns from your requests how the wake word sounds here, in your voices, your room and through its microphone. It then finds where the word ends a little more often (in tests 163 of 220 instead of 158, from the sixth request on). What it learns stays on the Echo; it forgets the oldest as new requests come. On by default.' },
   speech_language: { help: 'The language you and the others at home speak. After a wake word the Echo finds where the word ends by its sounds, and it hears those best when it knows how you say them: a German speaker\'s "Alexa" is found far better with German sounds, even with the English wake word. Those sounds come for German, English, French, Spanish and Japanese so far; for the other languages the Echo finds the word\'s end as it did before they were listed: by your time zone where it has sounds for that zone\'s language (in Brazil: English), else by the wake word\'s own (English for "Alexa"). The Echo Show also writes the date on its screen in this language. Automatic takes it from your time zone in Home Assistant (Germany, Austria, Switzerland: German; France: French; Spanish-speaking America: Latin American Spanish; Romania, Moldova: Romanian; ...), else from the wake word\'s own language. Home Assistant tells the Echo only the zone\'s offset and summer time, which many countries share, so the country comes from Home Assistant\'s home location (its Home zone); near a border, or without a location, from your Wi-Fi router; with neither, only a zone set on the Echo before counts. What Automatic found shows under this row.',
     status: () => {
@@ -370,8 +386,8 @@ const HELP = {
   radio: { after: () => radioRefresh(), help: 'What the Echo\'s 802.15.4 radio is for: Thread (Matter devices on Thread, Nanoleaf, Eve, IKEA\'s newer ones) or Zigbee (Hue, IKEA, Aqara and most sensors). One at a time: the radio has one channel. Off: neither, and Amazon\'s own stay stopped too.' },
   thread_role: { when: () => settingValue('radio') === 'thread', after: () => radioRefresh(), help: 'Border router: the Echo runs a Thread network and connects it with your home network, for Home Assistant\'s OpenThread Border Router integration (with the address under "How to use it"). Router: one more router for a Thread network that another border router runs, extending its reach. Remote radio: the radio itself, for a border router of your own on another machine.' },
   thread_nat64: { when: () => settingValue('radio') === 'thread' && settingValue('thread_role') === 'border_router', after: () => radioRefresh(), help: 'Thread devices reach IPv4 addresses (the internet, a server at home without IPv6) through the Echo: its border router translates their IPv6 into IPv4 (NAT64), and the Echo forwards it from its own address. Matter devices need none of it to work with Home Assistant; some fetch firmware or the time from the internet. Off: Thread devices reach only IPv6 addresses (your home network\'s, and the internet\'s where your router routes IPv6). Off by default. Takes effect within seconds.' },
-  radio_program: { when: () => settingValue('radio') !== 'off', after: () => radioRefresh(), help: 'What drives the radio under Thread and Zigbee. Ours: OpenThread\'s radio program on Qorvo\'s own library for the chip, with the transmit security and timing that Thread 1.2 and later ask of a radio, done in software (Home Assistant\'s OpenThread Border Router add-on takes it as a remote radio, Amazon\'s it refuses). Amazon\'s: the one in the Echo\'s firmware, which lacks them. Where ours keeps failing, the Echo takes Amazon\'s until the next restart, and this page says so. Switching restarts what runs on the radio.' },
-  thread_csl: { when: () => settingValue('radio') === 'thread' && settingValue('thread_role') !== 'remote' && settingValue('radio_program') !== 'amazon', after: () => radioRefresh(), tag: 'Experimental', help: 'Some Thread 1.2 and later devices sleep on a schedule of their own and wake for a moment at known times (CSL), so their parent must send to them at exactly those moments. The Echo\'s radio chip cannot do that as Amazon set it up; with this on, the Echo loads a module of its own into its kernel that gives our radio program the chip\'s own clock and makes the chip answer such devices the way they expect (enhanced acknowledgements), and runs its border router with CSL. Off: those devices pick another parent, as before. "Radio" below says whether it is on. Needs our radio program. Off by default; switching restarts the radio for a few seconds.' },
+  radio_program: { when: () => settingValue('radio') !== 'off', after: () => radioRefresh(), help: 'What drives the radio under Thread and Zigbee. Ours: OpenThread\'s radio program on Qorvo\'s own library for the chip, with the transmit security and timing that Thread 1.2 and later ask of a radio, done in software (an OpenThread border router elsewhere should take it as a remote radio, where it refuses Amazon\'s; not tried yet). Amazon\'s: the one in the Echo\'s firmware, which lacks them. Where ours keeps failing, the Echo takes Amazon\'s until the next restart, and this page says so. Switching restarts what runs on the radio.' },
+  thread_csl: { when: () => settingValue('radio') === 'thread' && settingValue('thread_role') !== 'remote' && settingValue('radio_program') !== 'amazon', after: () => radioRefresh(), tag: 'Experimental', help: 'Some Thread 1.2 and later devices sleep on a schedule of their own and wake for a moment at known times (CSL), so their parent must send to them at exactly those moments. The Echo\'s radio chip cannot do that as Amazon set it up; with this on, the Echo loads a module of its own into its kernel that gives our radio program the chip\'s own clock and makes the chip answer such devices the way they expect (enhanced acknowledgements), and runs its border router with CSL. Off: those devices pick another parent, as before. The row "Sleepy devices (CSL)" in the card "On the Echo" says whether it is on. Needs our radio program. Off by default; switching restarts the radio for a few seconds.' },
   thread_pd: { when: () => settingValue('radio') === 'thread' && settingValue('thread_role') === 'border_router', after: () => radioRefresh(), help: 'Your router gives the Thread network a prefix of its own (DHCPv6 prefix delegation), so Thread devices get addresses your router routes, as other devices at home have; only routers that delegate prefixes do (many with IPv6 from the provider). Off: the Thread network uses a private prefix of the Echo\'s, which reaches your home network and nothing past it. A delegated prefix is as reachable as your router lets it be: its firewall decides what comes in from the internet. Off by default.' },
   zigbee_role: { when: () => settingValue('radio') === 'zigbee', after: () => radioRefresh(), help: 'Coordinator: the Echo runs a Zigbee network of its own (a stack written for it, not Amazon\'s), and Home Assistant\'s ZHA or Zigbee2MQTT use it as they use a ConBee: ZHA finds it by itself. Router: the Echo joins a Zigbee network another coordinator runs (the first one that lets it join: open joining there, "Add device" in ZHA) and extends it, nothing else. Remote radio: the radio itself, for Zigbee2MQTT\'s experimental zoh adapter, which runs the network in Zigbee2MQTT.' },
   arbitration_mode: { parent: 'arbitration', help: 'How the Echos agree on who answers. Use the same on every Echo: Echos in one mode do not settle wake words with Echos in the other.',
@@ -401,6 +417,8 @@ const HELP = {
     ] },
   arbitration_offset: { parent: 'arbitration', when: () => settingValue('arbitration_mode') === 'kiosk',
     help: 'Evens out the Echo\'s loudness against your tablets\' microphones, which hear differently. If a tablet answers when you spoke to the Echo, raise it; if the Echo answers when you faced a tablet, lower it. Only counts against devices in Kiosk Satellite mode with a different offset: set the same on every Echo. Default 0 dB.' },
+  arbitration_ring: { parent: 'arbitration', when: () => settingValue('arbitration_mode') !== 'kiosk',
+    help: 'Lights the ring as soon as this Echo hears the wake word. If another Echo wins, this ring goes dark. Only the winner sends the request.' },
   arbitration_window_auto: { parent: 'arbitration', when: () => settingValue('arbitration_mode') !== 'kiosk',
     help: 'Each Echo measures how long the other Echos\' claims take to reach it and waits just long enough. That is for nearly all of them (95 %, plus a little), between 0.15 and 1 s. Wi-Fi repeaters, and routers that hold broadcasts back for devices saving power, make claims late; a wait too short for your network lets the farther Echo answer. Until it has measured ten claims it waits 0.5 s. It answers as soon as every other Echo\'s claim is in, so the wait costs time only when another Echo did not hear you. It also learns which Echos could beat it: it waits for another Echo only if, the last times it heard you about as clearly as now, that Echo heard you better or nearly as well. An Echo in another room that hears you faintly or not at all is not waited for; one close by is. Off: the fixed window below. On by default.',
     status: () => {
@@ -409,12 +427,12 @@ const HELP = {
       const ours = (a.members || []).filter((m) => m.arbitrates && m.mode !== 'kiosk');
       if (!ours.length) return p('No other Echo settles wake words with this one right now: it answers at once.');
       // never close in the rounds kept: the estimate (arb.c "Rivals") has none of them waited for after two rounds
-      const apart = ours.filter((m) => m.rounds >= 2 && m.close === 0).map((m) => m.node);
+      const apart = ours.filter((m) => m.rounds >= 2 && m.close === 0).map((m) => peerLabel(m.node));
       if (apart.length === ours.length) return p(`The other Echos never came close to this Echo's wake words lately (other rooms): it answers at once.`);
       const tail = apart.length ? ` Never close lately, so not waited for: ${apart.join(', ')}.` : '';
       const slow = (a.members || []).filter((m) => m.late_ms != null).sort((x, y) => y.late_ms - x.late_ms)[0];
       const measured = w.samples && !w.learning ? `95 % of the last ${w.samples} claims of the other Echos came within ${w.p95} ms`
-        + (slow && (a.members || []).filter((m) => m.late_ms != null).length > 1 ? `; slowest: ${slow.node}, ${slow.late_ms} ms` : '') : '';
+        + (slow && (a.members || []).filter((m) => m.late_ms != null).length > 1 ? `; slowest: ${peerLabel(slow.node)}, ${slow.late_ms} ms` : '') : '';
       if (!w.auto) return p(`Waits ${w.ms} ms, set below.` + (measured ? ` Measured: ${measured}, so learning would wait ${w.learned} ms.` : '') + tail);
       if (w.learning) return p(`Learning: ${w.samples} of 10 claims measured, waits ${w.ms} ms meanwhile.` + tail);
       return p(`Waits up to ${w.ms} ms: ${measured}.` + tail);
@@ -432,18 +450,30 @@ const HELP = {
     } },
   plugins_community: { help: 'Official plugins are made by this project, reviewed, and listed as official by the plugin index. Everything else is a community plugin: listed by the index without a review, or installed from a file. Off (the default), the Echo installs none of them and stops those it has, which stay installed. Switching on here asks first. On an Echo whose sandbox lacks its SELinux wall, the page says in full what is missing and how to close the gap in that question and again in the install dialog of every community plugin, which is the step an import, a preset or a copy from another Echo does not skip. Exported and copied to other Echos like any setting: there too, each plugin is installed only with that Echo\'s action button.' },
   plugins: { help: 'A plugin is a program of its own that its author keeps working: another wake word engine, for instance. It runs as a user of its own, under a filter that leaves it no files and no sockets of its own making, and gets only what you accept when you install it. Off: no plugin runs. While on, Home Assistant has an event entity "Plugin" that fires when a plugin is installed, updated or removed on this Echo. While on and a plugin is installed, the Echo asks the plugin index once a day by itself, at a random time, for its list of withdrawn plugins (a request to GitHub Pages that names no plugin and no version), and passes that list to and from the other Echos of its network. Off, it asks nothing. Exported and copied to other Echos like any setting: there it runs only the plugins installed on that Echo, and each install still takes that Echo\'s action button.' },
-  wake_events: { icon: 'ear', ha: ['Wake word (event)'], help: 'Home Assistant gets a "Wake word" event each time this Echo hears its wake word. Its type says what came of it: detected (it took it), near_miss (almost: Amazon\'s engine heard something close but did not wake), answered_elsewhere (another Echo or satellite answered it) and no_speech (it woke, then nothing was said). Count them per room in an automation; a detected followed by no_speech is a false wake. Near misses can come often while the TV or music plays, each an entry in Home Assistant\'s history. microWakeWord has no near misses.' },
+  wake_events: { icon: 'ear', ha: ['Wake word (event)'], help: 'Home Assistant gets a "Wake word" event each time this Echo hears its wake word. Its type says what came of it: detected (it took it), near_miss (almost: Amazon\'s engine heard something close but did not wake), answered_elsewhere (another Echo or satellite answered it), no_speech (it woke, then nothing was said) and rejected (Home Assistant checked the word and refused it). Count them per room in an automation; a detected followed by no_speech is a false wake. Near misses can come often while the TV or music plays, each an entry in Home Assistant\'s history. microWakeWord has no near misses.' },
   request_text: { icon: 'whisper', ha: ['Last heard', 'Last reply'], help: 'Two text sensors in Home Assistant: what speech-to-text understood of your last request, and what the assistant answered. For a dashboard beside the Echo, or an automation on a word it keeps mishearing. Both are cleared when a new request starts, so saying the same thing twice still counts as a change. Home Assistant takes at most 255 characters per state: a longer reply ends in "…".',
     note: 'Home Assistant keeps every request and reply in its history while this is on.' },
   whisper_detection: { icon: 'whisper', ha: ['Last request whispered'], help: 'Tells whether your last request was whispered, before speech-to-text finishes. Use it in your conversation agent\'s prompt to have it answer quietly.' },
-  wifi_motion: { icon: 'wifi', tag: 'Experimental', ha: ['Wi-Fi motion', 'Wi-Fi motion sensitivity'], help: 'A motion sensor without extra hardware. Someone walking between the Echo and your Wi-Fi router changes how the Echo receives the router. It shows motion, not presence, sees best along that path, and other Wi-Fi traffic can set it off.' },
+  wifi_motion: { icon: 'wifi', tag: 'Experimental', ha: ['Wi-Fi motion', 'Wi-Fi motion sensitivity'],
+    // tip: a feature card's hint, a function of this Echo's settings (null: none).  Only where Ultrasound motion is
+    // offered (Echo 4, Echo Dot 4 and 5): settings.c lists it there alone
+    tip: () => settingValue('ultrasound_motion') === undefined ? null : 'This Echo also has Ultrasound motion, made for the room it stands in. Wi-Fi motion sees the way to your router, through walls. Both can be on.',
+    tipLink: ['#/features/ultrasound_motion', 'Go to Ultrasound motion'], help: 'A motion sensor without extra hardware. Someone walking between the Echo and your Wi-Fi router changes how the Echo receives the router. It shows motion, not presence, sees best along that path, and other Wi-Fi traffic can set it off.' },
   wifi_motion_sensitivity: { parent: 'wifi_motion', help: 'How much the signal has to change to count as motion. Higher catches more, with more false alarms.' },
-  ring_live: { icon: 'sparkle', ha: ['Light ring LED 1 to 12', 'Light ring design', 'the actions light_ring_frame, light_ring_animation, light_ring_design and light_ring_stop'],
+  wifi_signal: { icon: 'wifi', ha: ['Wi-Fi signal'], help: 'How strong the Wi-Fi is at the Echo, in dBm: -50 is excellent, -70 fair, under -80 poor. For finding a better spot, or why a stream stutters. Read every 10 seconds; Home Assistant gets the average of the last minute, so a large change starts to show within 10 to 30 seconds, a small one within a minute or so, and the last dB or two of a change at most a minute later. A diagnostic entity, as on ESPHome devices. ESPHome only.' },
+  ultrasound_motion: { icon: 'wave', ha: ['Ultrasound motion', 'Ultrasound detection range', 'Ultrasound detection sensitivity'], help: 'Uses the Echo\'s built-in ultrasonic motion detector (USPD) through the stock audio pipeline. Emits inaudible ultrasound from the speaker and listens for reflections on the microphones to report motion in Home Assistant. It sees the room in front of the Echo, not behind walls: Wi-Fi motion sees the way to your router instead, and both can be on.' },
+  ultrasound_motion_range: { parent: 'ultrasound_motion', help: 'How far from the Echo ultrasound motion detection reaches.' },
+  ultrasound_motion_sensitivity: { parent: 'ultrasound_motion', help: 'How easily movement triggers ultrasound motion detection.' },
+  audio_jack: { icon: 'speaker', ha: ['Audio jack'], help: 'Tells Home Assistant whether a plug is in the Echo\'s 3.5 mm jack: on while one is, off while none is. For automations, such as moving the music to another speaker when the cable comes out. It only reports: with a plug in the Echo plays through the jack, not its speaker, whether this is on or off. ESPHome only.' },
+  ambient_temperature: { icon: 'thermo', ha: ['Ambient temperature'], help: 'The room\'s temperature in °C, for automations. Amazon\'s own temperature service works it out from the sensor on the Echo\'s top board, the board\'s heat and how hard the Echo is working, so the Echo\'s own warmth is taken out. It changes slowly: the service reads every 15 seconds, and Home Assistant gets every change it would show (it shows tenths of a degree). ESPHome only.' },
+  ring_live: { icon: 'sparkle', ha: ['Light ring LED 1 to 12 (24 on an Echo 4)', 'Light ring design', 'the actions light_ring_frame, light_ring_animation, light_ring_design and light_ring_stop'],
     help: 'The Echo draws its light ring itself, from Home Assistant: any colour on any LED, up to 30 pictures a second. "Light ring" then shows its exact colour instead of the nearest of a set, fades when it changes, and has more effects: Breathe, Color loop, Comet, Wave, Sparkle, Fire, and six that move with the music the Echo plays (Music beat, spectrum, VU meter, orbit, drums, aurora): the Echo hears the beat, the drums and left and right itself, and keeps time with what you hear. Over it lie twelve lights, one per LED (LED 1 is where the volume starts, turned by "Light ring rotation"), and over those an animation: your own frames from an action, or a design of yours, which "Light ring design" in Home Assistant and "Show on the Echo" here play at once, without Apply. The Echo plays animations itself, so they run smoothly whatever Home Assistant does meanwhile. The Echo\'s own lights always come first: listening, thinking, replies, timers, volume and mute show as set on this page, and your lights come back after them. Never brighter than the Echo\'s own lights at the ring\'s brightness ("LED brightness", auto included).',
-    note: 'Only on an Echo Dot 3, Echo Dot 2, Echo 2 or Echo Dot 5, and only after an update that lets hassmic draw the ring (the Echo restarts it by itself).' },
+    note: 'Only on an Echo Dot 3, Echo Dot 2, Echo 2, Echo Dot 5, Echo 4 or Echo Dot 4 (not tried on one yet), and only after an update that lets hassmic draw the ring (the Echo restarts it by itself).' },
   light_sensor: { icon: 'sun', ha: ['Illuminance'], help: 'The room\'s light in lux from the Echo\'s light sensor, for automations. With this on, "LED brightness" in Home Assistant also follows the ring while auto brightness moves it, which puts an entry in its logbook every few minutes. Off, auto brightness works the same; Home Assistant only sees the levels you set.' },
   bluetooth_proxy: { icon: 'bt', ha: ['the Bluetooth proxy'], help: 'Home Assistant hears Bluetooth devices near the Echo through it, as through an ESPHome Bluetooth proxy: their advertisements for sensors and trackers, and connections to up to 3 devices at a time. Off, Home Assistant gets no Bluetooth from this Echo and the Echo stops scanning; disabling its Bluetooth entries in Home Assistant does not. Phones, a Bluetooth speaker and the setup from a phone work either way.' },
   bluetooth_audio: { icon: 'phone', ha: ['Bluetooth pairing'], help: 'Phones can pair with the Echo and play music on it (SBC, AAC, aptX). Start pairing with the "Bluetooth pairing" switch in Home Assistant; the ring shows a blue chaser meanwhile. Phones paired before still connect while this is off.' },
+  bluetooth_reconnect: { help: 'When a paired phone, tablet or TV box drops off (out of range, a hiccup, the Echo restarting), the Echo calls it back, as a stock Echo does: within seconds, then less and less often (every five minutes after the first ten), for up to twelve hours. It connects for music and, with "Phone calls over Bluetooth" on, for calls where it was connected for calls before. A device you disconnect yourself (or, usually, whose Bluetooth you switch off) is left alone until it connects again. Only paired devices are called.' },
+  bluetooth_note_name: { help: 'Broadcasts this Echo\'s note instead of its fixed name during Bluetooth discovery and phone setup. Anyone in Bluetooth range can read it. An empty note uses the fixed name. Changes take effect without restarting; off by default.' },
   bluetooth_speaker_delay: { parent: 'bluetooth_speaker', step: 10, help: 'How much later the speaker plays than the Echo would, so Music Assistant keeps it in step with your other players. Raise it if this speaker lags behind them, lower it if it runs ahead. Each speaker differs; the Echo keeps one value.' },
   bluetooth_speaker_keep_awake: { parent: 'bluetooth_speaker', help: 'For speakers that cut off the first word of every reply. Many switch their amplifier off while the Echo is silent and need half a second to switch it on again. With this on the Echo plays a 20 Hz tone too low and too quiet to hear under everything, so the speaker never hears silence. Leave it off if your speaker plays replies whole.',
     warnings: () => settingValue('bluetooth_speaker_stay_connected') ? STAY_TONE_WARN : [] },
@@ -463,7 +493,7 @@ const HELP = {
 const SUB = {
   mic_level: 'How loud your voice reaches speech-to-text',
   noise_reduction: 'Takes steady background noise out of requests',
-  wake_sound: 'A tone when the Echo starts listening',
+  wake_sound: 'A tone when the Echo starts listening, or only after a pause',
   sound_touch: 'The button starts listening',
   sound_mics_off: 'The mic button turns the microphones off',
   sound_mics_on: 'The mic button turns them back on',
@@ -507,6 +537,15 @@ const SUB = {
   sendspin_unpaired: 'Any Music Assistant server may play here',
   https_verify: 'Checks the certificate of an HTTPS Home Assistant',
   wifi_roaming: 'Moves to a stronger access point of your network',
+  log_words: "What was said and answered, and names people gave",
+  log_requests: "Every step from the wake word to the reply",
+  log_arbitration: "Rounds between Echos, Drop In",
+  log_music: "Sendspin, media, volume",
+  log_bluetooth: "Proxy, phones, speakers, calls",
+  log_network: "Home Assistant links, clock, mDNS, updates",
+  log_plugins: "The broker, store and index",
+  log_lights: "Ring, screen, sensors",
+  internet_time: 'Sets the clock from an NTP server when Home Assistant does not',
   kiosk_internet: 'Kiosk Satellite may reach the internet',
   kiosk_mic: 'Kiosk Satellite may use the microphone',
   kiosk_camera: 'Kiosk Satellite may use the camera, also to scan a QR code',
@@ -514,10 +553,12 @@ const SUB = {
   online_updates: 'Where new versions come from',
   arbitration: 'Only the Echo that heard you best answers',
   wake_word_adaptation: 'Learns how the wake word sounds in your home',
+  wake_clips: 'What the engine heard before each wake word, to train false wakes away',
   speech_language: 'Helps find where the wake word ends; the date on the screen',
   wake_engine: 'What listens for the wake word',
   arbitration_mode: 'How the Echos agree on who answers',
   arbitration_offset: 'Evens out the Echo against your tablets',
+  arbitration_ring: 'Show local wake word detection before an Echo is chosen',
   arbitration_window_auto: 'Waits just long enough for the other Echos',
   arbitration_window: 'How long the Echo waits for other devices',
   sound_detection: 'Events for smoke alarms, breaking glass, barking and more',
@@ -528,10 +569,18 @@ const SUB = {
   whisper_detection: 'Tells Home Assistant when a request was whispered',
   wifi_motion: 'A motion sensor from changes in the Wi-Fi signal',
   wifi_motion_sensitivity: 'Higher catches more, with more false alarms',
+  wifi_signal: 'Wi-Fi strength in dBm',
+  ultrasound_motion: 'Built-in ultrasonic motion sensor',
+  ultrasound_motion_range: 'How far ultrasound detection reaches',
+  ultrasound_motion_sensitivity: 'How easily movement triggers detection',
+  ambient_temperature: 'The room\'s temperature, for automations',
+  audio_jack: 'Whether a plug is in the 3.5 mm jack',
   ring_live: 'Any colour on any LED from Home Assistant, your designs at once',
   light_sensor: 'The room\'s light in lux, for automations',
   bluetooth_proxy: 'Home Assistant hears Bluetooth devices near the Echo',
   bluetooth_audio: 'Phones can pair and play music on the Echo',
+  bluetooth_note_name: 'Phones and setup apps see the note as its name',
+  bluetooth_reconnect: 'Phones that drop off are called back',
   bluetooth_speaker: 'Plays everything on a Bluetooth speaker instead',
   bluetooth_speaker_delay: 'Keeps the speaker in step with your other players',
   bluetooth_speaker_keep_awake: 'For speakers that cut off the first word',
@@ -552,7 +601,10 @@ const CHOICE_NAMES = {
   speech_language: { auto: 'Automatic', de: 'German', en: 'English', fr: 'French', es: 'Spanish', ja: 'Japanese', it: 'Italian',
     pt: 'Portuguese', nl: 'Dutch', sv: 'Swedish', da: 'Danish', nb: 'Norwegian', fi: 'Finnish', pl: 'Polish', ro: 'Romanian' },
   arbitration_mode: { hassmic: 'Echo network', kiosk: 'Kiosk Satellite' },
+  ultrasound_motion_range: { low: 'Low', medium: 'Medium', high: 'High' },
+  ultrasound_motion_sensitivity: { low: 'Low', medium: 'Medium', high: 'High' },
   noise_reduction: { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' },
+  wake_sound: { off: 'Off', on: 'On', auto: 'Automatic' },
   online_updates: { off: 'Off', beta: 'Beta', release: 'Release' },
   drop_in_answer: { auto: 'At once', ask: 'After the action button' },
   radio: { off: 'Off', thread: 'Thread', zigbee: 'Zigbee' },
@@ -637,28 +689,48 @@ function setTitle(d = echo && echo.hello) {
 
 function showLogin() { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); }
 
+// A note is a display hint, never a peer identifier or proof of trust.
+function helloLabel(hello, node) {
+  if (!hello || hello.node !== node) return node;
+  for (const text of [hello.note, hello.name]) {
+    if (typeof text === 'string' && text.trim()) return text.trim();
+  }
+  return node;
+}
+
 // The login page: an Echo of this one's network that this browser is approved on can vouch for it.  Its page opens in a
 // small window, asks you, and sends the voucher back here (postMessage).
 function renderThrough(members) {
   const box = $('through'); box.innerHTML = '';
   if (!members.length) return;
   box.append(h('p', { class: 'or' }, h('span', {}, 'or, if this browser is logged in on another of your Echos')));
-  for (const m of members) box.append(h('button', { class: 'big', style: 'margin-top:8px', onclick: () => askThrough(m) }, `Log in through ${m.node}`));
+  for (const m of members) {
+    let label = m.node;
+    const button = h('button', { class: 'big', style: 'margin-top:8px', onclick: () => askThrough(m, label) }, `Log in through ${label}`);
+    box.append(button);
+    fetch(baseOf(m.ip) + '/api/hello', { signal: within(5000) })
+      .then((r) => r.ok ? r.json() : null)
+      .then((hello) => {
+        if (!box.contains(button)) return;
+        label = helloLabel(hello, m.node);
+        button.textContent = `Log in through ${label}`;
+      }).catch(() => {});                    // offline or unreachable: keep the node
+  }
 }
 
-async function askThrough(m) {
+async function askThrough(m, label) {
   const msg = $('loginmsg'), base = baseOf(m.ip);
   let nonce;
   try { nonce = await echo.nonce(); } catch (e) { msg.textContent = 'This Echo did not answer.'; return; }
   const req = { target: echo.hello.pub, pub: hex(me.pub), nonce, origin: location.origin, name: echo.hello.name };
   const w = window.open(`${base}/#vouch=${encodeURIComponent(JSON.stringify(req))}`, 'hm-vouch', 'width=480,height=640');
   if (!w) { msg.textContent = 'The browser blocked the window: allow pop-ups for this page and try again.'; return; }
-  msg.className = 'login-msg'; msg.textContent = `Confirm in the window of ${m.node}…`;
+  msg.className = 'login-msg'; msg.textContent = `Confirm in the window of ${label}…`;
   const onMsg = async (ev) => {
     if (ev.origin !== base || !ev.data || ev.data.type !== 'hm-voucher' || ev.data.nonce !== nonce) return;
     window.removeEventListener('message', onMsg);
     const r = await echo.voucherLogin(nonce, ev.data).catch(() => 'refused');
-    if (r === 'approved') { $('login').classList.add('hidden'); await load(); toast(`Logged in through ${ev.data.via}`); }
+    if (r === 'approved') { $('login').classList.add('hidden'); await load(); toast(`Logged in through ${label}`); }
     else { msg.textContent = 'Not let in: the two Echos are not in the same network any more.'; msg.classList.add('bad'); }
   };
   window.addEventListener('message', onMsg);
@@ -758,6 +830,7 @@ async function load() {
   $('app').classList.remove('hidden');            // before render(): a hidden page has no widths to place cards by, nothing to scroll to
   render();
   if (mwwBox) getMww().catch(() => {});                                  // the engine and its models, as Home Assistant may have picked
+  if (clipBox && !clipBusy) getClips().catch(() => {});                  // new clips, and outcomes Home Assistant told since
   if (plgBox && plgShown()) getPlugins().catch(() => {});      // plugins.js
   if (load.started && unseen()) refreshDevices().catch(() => {});        // a new Echo in the beacons: show it now, not next round
   else if (load.started && !devRun && othersShown()) refreshMine().catch(() => {});   // a setting changed here or from HA: copy offers the new value
@@ -969,11 +1042,22 @@ const soundDelete = async (snd) => {
 const SOUND_GROUPS = [['Voice', 'wake', 'touch'], ['Microphone', 'mics_off', 'mics_on'], ['Volume', 'volume'], ['Bluetooth', 'bluetooth_on', 'bluetooth_off'],
   ['Identify', 'identify'], ['Drop In', 'drop_in', 'call_on', 'call_off', 'ring_in', 'ring_out']];
 
+// The wake sound's tile: a switch as every tile has.  When it plays (always, or only after a pause) is the row of the
+// Wake sound card above (Off / On / Automatic); off and on again here comes back to the one it was
+let wakeOnMode = 'on';
+function wakeSwitch() {
+  const i = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Wake sound', onchange: () => set('wake_sound', i.checked ? wakeOnMode : 'off') });
+  return { el: h('label', { class: 'switch' }, i, h('span')), update: (x) => {
+    const v = x.choices[x.value]; if (v !== 'off') wakeOnMode = v; i.checked = v !== 'off'; } };
+}
+const WAKE_TILE_HELP = 'Plays when the Echo starts listening after the wake word. Whether it plays every time or only when you pause after the word is the Wake sound setting above.';
+
 function soundTile(snd) {
   const [name, when] = SOUNDS[snd.id] || [snd.id, ''];
-  const st = state.settings.find((x) => x.name === SOUND_SWITCH[snd.id]), sw = st ? control(st) : null;
+  const st = state.settings.find((x) => x.name === SOUND_SWITCH[snd.id]);
+  const sw = !st ? null : st.name === 'wake_sound' ? wakeSwitch() : control(st);
   const info = (st && HELP[st.name]) || {}, saved = h('span', { class: 'saved' }, 'Saved');
-  const help = info.help || when, more = moreOf('snd ' + snd.id, h('p', {}, act(help)));         // no hover on a phone: not a tooltip
+  const help = st && st.name === 'wake_sound' ? WAKE_TILE_HELP : info.help || when, more = moreOf('snd ' + snd.id, h('p', {}, act(help)));         // no hover on a phone: not a tooltip
   const file = h('input', { type: 'file', accept: 'audio/*', class: 'hidden', onchange: () => {
     const f = file.files[0]; file.value = ''; const now = (state.sounds || []).find((x) => x.id === snd.id);
     if (f && now) soundUpload(now, f); } });
@@ -983,7 +1067,9 @@ function soundTile(snd) {
     h('span', { class: 'ringd-art' }, icon('speaker')), h('span', { class: 'ringd-name' }, name, info.ha === true ? haMark() : null), sub, saved);
   const tile = h('div', { class: 'ringd-tile snd-tile', id: 'sound-' + snd.id }, main, more.btn,
     h('div', { class: 'ringd-tile-foot' }, sw ? sw.el : null, acts, file), more.panel);
-  if (sw) controls.set(st.name, { update: sw.update, paint() {}, saved, root: tile });
+  const row = sw && controls.get(st.name);         // the wake sound's row (Voice's card) has the name: both follow it
+  if (sw && row && st.name === 'wake_sound') controls.set(st.name, { ...row, update: (x) => { row.update(x); sw.update(x); } });
+  else if (sw) controls.set(st.name, { update: sw.update, paint() {}, saved, root: tile });
   sndCtl.tiles.set(snd.id, { main, sub, acts, file });
   return tile;
 }
@@ -1078,7 +1164,8 @@ function renderPacks() {
 // Every switch at once: only the page's convenience, the settings stay one each
 async function soundsAll(to) {
   try {
-    const r = await (await echo.call('POST', '/api/set', Object.values(SOUND_SWITCH).map((n) => `${n}=${to}\n`).join(''))).json();
+    const names = Object.values(SOUND_SWITCH).filter((n) => !(to === 'on' && settingValue(n) === 'auto'));    // Automatic is on already
+    const r = await (await echo.call('POST', '/api/set', names.map((n) => `${n}=${to}\n`).join(''))).json();
     if (r.errors) toast(r.errors.trim());
   } catch (e) { toast(errText(e)); }
   await load();
@@ -1086,14 +1173,15 @@ async function soundsAll(to) {
 
 function renderSounds() {
   if (!sndCtl) return;
-  const on = Object.values(SOUND_SWITCH).some((n) => settingValue(n));
+  const on = Object.values(SOUND_SWITCH).some((n) => { const v = settingValue(n); return v && v !== 'off'; });    // wake_sound: off, on, auto
   sndCtl.all.dataset.to = on ? 'off' : 'on'; sndCtl.all.textContent = on ? 'All off' : 'All on';
   for (const snd of state.sounds || []) {
     const c = sndCtl.tiles.get(snd.id), busy = sndBusy[snd.id];
     if (!c) continue;
     c.main.disabled = !!busy || (!snd.own_ms && !snd.stock && !BLIP.includes(snd.id));
     c.main.classList.toggle('custom', !!snd.own_ms);
-    c.sub.textContent = busy || (snd.own_ms ? `Yours · ${(snd.own_ms / 1000).toFixed(1)} s` : snd.stock ? 'Alexa\'s' : BLIP.includes(snd.id) ? 'A short blip' : 'None on this firmware');
+    c.sub.textContent = busy || (snd.own_ms ? `Yours · ${(snd.own_ms / 1000).toFixed(1)} s` : snd.stock ? 'Alexa\'s' : BLIP.includes(snd.id) ? 'A short blip' : 'None on this firmware')
+      + (!busy && snd.id === 'wake' && settingValue('wake_sound') === 'auto' ? ' · after a pause' : '');
     c.acts.replaceChildren(...[
       h('button', { class: 'link', disabled: !!busy, onclick: () => c.file.click() }, snd.own_ms ? 'Replace…' : 'Upload…'),
       snd.own_ms ? h('button', { class: 'link', disabled: !!busy, title: 'Delete yours: Alexa\'s again', 'aria-label': 'Delete yours', onclick: () => soundDelete(snd) }, icon('trash')) : null].filter(Boolean));
@@ -1236,6 +1324,8 @@ function featureCard(s, children) {
         SUB[s.name] ? h('p', { class: 'help' }, act(SUB[s.name])) : null), c.el),
     more.panel,
     info.note ? h('p', { class: 'f-note' }, info.note) : null,
+    info.tip && info.tip() ? h('div', { class: 'callout info f-tip' }, icon('info'), h('p', {}, info.tip(), ' ',
+      info.tipLink ? h('a', { href: info.tipLink[0] }, info.tipLink[1]) : null)) : null,
     status,
     kids);
   controls.set(s.name, { saved, root: card, update: (x) => {
@@ -1310,8 +1400,12 @@ function settingCards(list, id) {
 // What only some pages have, beside their settings cards
 const PAGE_BUILD = {
   overview: (el) => buildOverview(el),
-  voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name)), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
-  wake: (el, list) => { el.append(flow(settingCards(list, 'wake'))); buildWake(el); },
+  voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
+  wake: (el, list) => {
+    const clipSet = list.find((x) => x.name === 'wake_clips');
+    el.append(flow([...settingCards(list.filter((x) => x !== clipSet), 'wake'), clipSet ? clipsCard(clipSet) : null].filter(Boolean)));
+    buildWake(el);
+  },
   sound: (el, list) => {
     const vol = h('div', {}), cards = [];
     if (list.some((s) => s.name === 'separate_volumes')) { buildVolumes(vol); cards.push(vol.firstChild); }
@@ -1332,9 +1426,13 @@ const PAGE_BUILD = {
   },
   media: (el, list) => {
     const parent = (k) => (HELP[k.name] || {}).parent, plain = list.filter((x) => !x.feature && !parent(x));
-    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music');
+    const own = ['bluetooth_note_name', 'bluetooth_reconnect'];       // cards of their own, below
+    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music' && !own.includes(x.name));
+    const btName = plain.find((x) => x.name === 'bluetooth_note_name'), btBack = plain.find((x) => x.name === 'bluetooth_reconnect');
     const api = state.mass ? h('div', { id: 'mass' }, massRow()) : null;     // models with a screen: its music pages
     el.append(flow([music.length || api ? titled('Music Assistant', api, music.map(settingRow)) : null, bt.length ? titled('Announcements', bt.map(settingRow)) : null,
+      btBack ? titled('Connections', settingRow(btBack)) : null,
+      btName ? titled('Bluetooth discovery', settingRow(btName)) : null,
       ...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name)))].filter(Boolean)));
   },
   features: (el, list) => {
@@ -1522,6 +1620,8 @@ const FINDABLE = [
   ['Sound packs', 'voice', 'sound-packs', 'sets themes share file soundpack'],
   ['Wi-Fi', 'system', 'wifi', 'network switch password ssid'],
   ['Network address', 'system', 'address', 'static fixed ip address dhcp subnet mask gateway router dns'],
+  ['Clock', 'system', 'clock', 'time date 1970 ntp set certificate'],
+  ['Time server', 'system', 'time-server', 'ntp sntp clock time server pool.ntp.org router'],
   ['Music Assistant on the screen', 'media', 'mass', 'token library browse queue speakers groups api', () => !!state.mass],
   ['Home app', 'screen', 'home-app', 'kiosk satellite face launcher start screen'],
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
@@ -1699,6 +1799,13 @@ function renderAttention() {
   // Sources (issue #175): where updates and plugins come from, while not the project's: on every page, yellow for a
   // server of the owner's, red for a key of the owner's or no signature check
   if (state && state.sources && state.sources.level) box.append(sourcesCallout(state.sources));
+  // Home Assistant before 2026.8 sends the encryption key over plaintext, which the Echo refuses (issue #310): on every
+  // page, as the clock, plugins' entities and Music Assistant's pairing all wait for that key (above the clock's
+  // warning, which points up to it)
+  if (state && state.ha_key && state.ha_key.refused) box.append(keyCallout());
+  // The clock (sntp.c, discussion #268): nobody set it since the Echo started, past a grace time: on every page, as
+  // certificates fail everywhere without it
+  if (state && state.clock && state.clock.warn) box.append(clockCallout(state.clock));
   for (const text of all) {
     const ha = /Home Assistant is not connected/.test(text);
     // (a wake word engine that does not listen: on every page, as Home Assistant missing is)
@@ -1765,7 +1872,8 @@ function buildOverview(el) {
     row('volume', 'Volume', () => (settingValue('separate_volumes') ? 'The music volume; the others are on the Sound page' : 'Everything the Echo plays')),
     row('mute', 'Mute', 'Stops listening for the wake word'),
     row('do_not_disturb', 'Do not disturb', 'Drops announcements from Home Assistant'),
-    row('wake_sound', 'Wake sound', 'A tone when the Echo starts listening')), ovEchos, featureList()].filter(Boolean)));
+    row('wake_sound', 'Wake sound', () => ({ off: 'No tone when the Echo starts listening', auto: 'A tone only when you pause after the wake word' })[settingValue('wake_sound')]
+      || 'A tone when the Echo starts listening')), ovEchos, featureList()].filter(Boolean)));
 }
 
 // Every feature with its switch: what is on, at a glance
@@ -2195,6 +2303,86 @@ function mwwTune(m) {
   return d;
 }
 
+// ---------------------------------------------------------------- wake word clips (wakeclip.c, issue #356)
+
+// What the wake word engine heard before each wake word (and each of Amazon's near misses), kept on this Echo: played
+// here in the browser, saved one by one, or all at once as a tar (index.json with each clip's time, word and outcome,
+// then the WAVs: what a training script reads); deleted all at once.  One list of rows, newest first
+let clipBox = null, clipFoot = null, clipActs = null, clips = null, clipBusy = '', clipAudio = null, clipPlaying = 0, clipAsk = 0;
+const CLIP_OUTCOME = { detected: 'Taken, nothing known yet', no_speech: 'Nothing said after it', rejected: 'Home Assistant did not hear the word',
+  answered_elsewhere: 'Another device answered', near_miss: 'Near miss, not taken' };
+const clipTime = (c) => (c.time ? new Date(c.time * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Time unknown (clock not set)');
+const clipFile = (c) => `${c.time ? new Date(c.time * 1000).toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-') : 'no-clock'}_${c.id}_${(c.word || 'word').replace(/[^\w-]+/g, '-').slice(0, 40)}_${c.outcome}.wav`;   // (40: a tar's names are 100 bytes)
+const clipBytes = async (c) => (await echo.call('GET', `/api/wakeclips/${c.id}`)).bytes;
+
+async function getClips() { clips = (await echo.call('GET', '/api/wakeclips')).json(); renderClips(); }
+const clipDo = (what, fn) => { clipBusy = what; renderClips(); return fn().catch((e) => toast(errText(e))).finally(() => { clipBusy = ''; return getClips().catch(() => {}); }); };
+
+// one at a time: a click while the bytes are on their way makes the earlier one's answer stale (clipAsk), never a
+// second Audio that nothing can stop
+function clipStop() { clipAsk++; if (clipAudio) { clipAudio.pause(); URL.revokeObjectURL(clipAudio.src); } clipAudio = null; clipPlaying = 0; renderClips(); }
+async function clipPlay(c) {
+  const was = clipPlaying; clipStop();
+  if (was === c.id) return;
+  const ask = clipAsk; clipPlaying = c.id; renderClips();
+  try {
+    const bytes = await clipBytes(c);
+    if (ask !== clipAsk) return;
+    const a = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+    clipAudio = a; a.onended = () => { if (clipAudio === a) clipStop(); };
+    await a.play();
+  } catch (e) { if (ask === clipAsk) { clipStop(); toast(errText(e)); } }
+}
+const clipSave = (c) => clipDo('Reading…', async () => {
+  const url = URL.createObjectURL(new Blob([await clipBytes(c)], { type: 'audio/wav' }));
+  const link = h('a', { href: url, download: clipFile(c) });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+const clipSaveAll = () => clipDo('Reading…', async () => {
+  const list = (clips && clips.clips) || [], files = [], index = []; let unread = 0;
+  for (const c of list) {
+    const name = clipFile(c);
+    // the oldest go last, and a wake word meanwhile can take the 50th's place: one gone (or one the Echo could not
+    // read: the same answer) is left out and counted, not the whole tar
+    let bytes;
+    try { bytes = await clipBytes(c); } catch (e) { if (e.message === 'no such clip') { unread++; continue; } throw e; }
+    files.push({ path: `wake-clips/${name}`, parts: [bytes] });
+    index.push({ file: name, time: c.time ? new Date(c.time * 1000).toISOString() : null, word: c.word, slot: c.slot, kind: c.kind, outcome: c.outcome, ms: c.ms });
+  }
+  files.unshift({ path: 'wake-clips/index.json', parts: [new TextEncoder().encode(JSON.stringify({ echo: echo.hello.node, rate: 16000, before_ms: 7000, after_ms: 500, clips: index }, null, 1))] });
+  const url = URL.createObjectURL(new Blob(hmtar.write(files), { type: 'application/x-tar' }));
+  const link = h('a', { href: url, download: `wake-clips-${echo.hello.node}-${new Date().toISOString().slice(0, 10)}.tar` });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`Saved ${plural(index.length, 'clip')}${unread ? `, ${unread} could not be read (deleted meanwhile, or the Echo failed to read them)` : ''}`);
+});
+async function clipDeleteAll() {
+  const n = ((clips && clips.clips) || []).length;
+  if (await ask({ title: `Delete ${plural(n, 'clip')}?`, ok: 'Delete', danger: true, body: 'Every wake word clip on this Echo is deleted. New ones are kept while the switch is on.' })) {
+    clipStop(); clipDo('Deleting…', () => echo.call('POST', '/api/wakeclips/delete'));
+  }
+}
+
+function clipsCard(s) {
+  clipBox = h('div', { class: 'clients' }); clipFoot = h('span', { class: 'help' });
+  clipActs = h('div', { class: 'ctl btns' });
+  const card = titled('Finding false wakes', settingRow(s), h('div', { class: 'row info', id: 'wake-clips' },
+    h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('span', {}, 'Clips on this Echo')), h('p', { class: 'help' }, clipFoot)), clipActs), clipBox);
+  getClips().catch(() => {});
+  return card;
+}
+
+function renderClips() {
+  if (!clipBox || !clips) return;
+  const list = clips.clips || [];
+  clipFoot.textContent = clipBusy || (list.length ? `${plural(list.length, 'clip')} of ${clips.max}, ${mb(clips.bytes)}, none older than ${clips.days} days` : clips.on ? 'None yet: one comes with the next wake word' : 'None');
+  clipActs.replaceChildren(
+    h('button', { class: 'small', disabled: !list.length || !!clipBusy, title: 'Every clip with index.json, as a .tar file', onclick: clipSaveAll }, icon('down'), 'Save all'),
+    h('button', { class: 'small danger', disabled: !list.length || !!clipBusy, onclick: clipDeleteAll }, icon('trash'), 'Delete all'));
+  clipBox.replaceChildren(...list.map((c) => infoRow(clipTime(c), `${c.word && c.word !== '-' ? `${c.word} · ` : ''}${CLIP_OUTCOME[c.outcome] || c.outcome} · ${(c.ms / 1000).toFixed(1)} s`, null,
+    [h('button', { class: 'link', disabled: !!clipBusy, onclick: () => clipPlay(c) }, clipPlaying === c.id ? 'Stop' : 'Play'),
+      h('button', { class: 'link', disabled: !!clipBusy, title: 'Save it as a .wav file', onclick: () => clipSave(c) }, 'Save')])));
+}
+
 function renderWake() {
   if (!mwwBox) return;
   const eng = settingValue('wake_engine'), on = eng === 'microwakeword', ms = (mww || {}).models || [];
@@ -2299,14 +2487,14 @@ function renderNetwork() {
   const nets = new Set(out.filter((o) => o.network).map((o) => o.network));
   const warn = (text) => netWarn.append(h('div', { class: 'callout' }, icon('warn'), h('p', {}, text)));
   // Same 60 s as the hint arb.c logs: the tags take a read, a scan and a read again, the action 30 s
-  const waiting = out.filter((o) => o.network && o.state === 'older' && o.for_s > 60).map((o) => o.node);
+  const waiting = out.filter((o) => o.network && o.state === 'older' && o.for_s > 60).map((o) => peerLabel(o.node));
   if (state.ha && waiting.length)
     warn(`This Echo has not got the key from ${nameList(waiting)} for over a minute. Home Assistant has not confirmed the Echos' tags: its Tags integration (part of the default configuration) may be off, or one of them is not adopted there. Tick "Allow the device to perform Home Assistant actions" in ${waiting.length > 1 ? 'their' : 'its'} ESPHome options, or pair with the volume keys.`);
   if (nets.size) warn(`${nets.size === 1 ? 'A second network' : nets.size + ' other networks'} beside this one: its Echos do not settle wake words with these. They merge by themselves when Home Assistant can carry the key; if they do not, pair them with the volume keys.`);
   const myMode = a.arbitrates ? a.mode || 'hassmic' : null;       // older Echos say nothing: they are in ours
-  const odd = a.members.filter((m) => myMode && m.arbitrates && (m.mode || 'hassmic') !== myMode).map((m) => m.node);
+  const odd = a.members.filter((m) => myMode && m.arbitrates && (m.mode || 'hassmic') !== myMode).map((m) => peerLabel(m.node));
   if (odd.length) warn(`${nameList(odd)} ${odd.length > 1 ? 'use' : 'uses'} the other arbitration mode (${myMode === 'kiosk' ? 'Echo network' : 'Kiosk Satellite'}): this Echo and ${odd.length > 1 ? 'they' : 'it'} do not settle wake words with each other, and both may answer. Set the same mode on every Echo.`);
-  if (stuck.length) warn(`${nameList(stuck.map((o) => o.node))} ${stuck.length > 1 ? 'have' : 'has'} not got the key for over a minute. Usually Home Assistant has not confirmed ${stuck.length > 1 ? 'their' : 'its'} tag: its Tags integration (part of the default configuration) is off, or ${stuck.length > 1 ? 'they are' : 'it is'} not adopted there. Pair with the volume keys instead.`);
+  if (stuck.length) warn(`${nameList(stuck.map((o) => peerLabel(o.node)))} ${stuck.length > 1 ? 'have' : 'has'} not got the key for over a minute. Usually Home Assistant has not confirmed ${stuck.length > 1 ? 'their' : 'its'} tag: its Tags integration (part of the default configuration) is off, or ${stuck.length > 1 ? 'they are' : 'it is'} not adopted there. Pair with the volume keys instead.`);
   const more = h('details', { class: 'more', open: renderNetwork.open, ontoggle: () => { renderNetwork.open = more.open; } });
   netWarn.append(more);
   more.append(h('summary', {}, 'How Echos get the key'),
@@ -2342,7 +2530,7 @@ const unseen = () => [...knownIps()].some((ip) => { const b = baseOf(ip); return
 // One round at a time; a call during a round gets one more after it, so what a login or a copy changed shows
 function refreshDevices() {
   if (devRun) return devNext || (devNext = devRun.catch(() => {}).then(() => { devNext = null; return refreshDevices(); }));
-  devRun = scanDevices().finally(() => { devRun = null; renderDevices(); });
+  devRun = scanDevices().finally(() => { devRun = null; renderDevices(); if (state) renderNetwork(); });
   renderDevices();
   return devRun;
 }
@@ -2433,6 +2621,13 @@ function netBadge(r) {
 }
 
 const echoName = (d) => (d.echo ? d.echo.hello.name : d.ip);
+function peerLabel(node) {
+  if (echo && echo.hello.node === node) return helloLabel(echo.hello, node);
+  for (const d of others.values()) {
+    if (d.echo && d.echo.hello.node === node) return helloLabel(d.state?.device || d.echo.hello, node);
+  }
+  return node;
+}
 // where is what to add: 'below', 'on the Echos page'
 const noOthers = (where) => (state.arbitration ? `Echos running hassmic on the same network show up by themselves within a minute; one on another subnet you add ${where}.`
   : `This Echo is not in the Echo network, so other Echos do not show up by themselves: add them by address ${where}.`);
@@ -2448,7 +2643,7 @@ function drawDevices() {
     h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, echo.hello.name), echo.hello.note ? h('div', { class: 'echo-note' }, echo.hello.note) : null, h('div', { class: 'echo-addr' }, location.host)),
       h('div', { class: 'echo-meta' }, h('span', { class: 'badge acc' }, 'This Echo'), a && !a.arbitrates ? h('span', { class: 'badge' }, 'Arbitration off')
         : a && a.mode === 'kiosk' ? h('span', { class: 'badge' }, 'Kiosk Satellite mode') : null,
-        state.dropin && state.dropin.state !== 'idle' ? h('span', { class: 'badge ok' }, icon('talk'), `Drop In ${DROPIN_WORDS[state.dropin.state]} ${state.dropin.peer}`) : null),
+        state.dropin && state.dropin.state !== 'idle' ? h('span', { class: 'badge ok' }, icon('talk'), `Drop In ${DROPIN_WORDS[state.dropin.state]} ${peerLabel(state.dropin.peer)}`) : null),
       h('div', { class: 'echo-acts' }, idButton(echo, echo.hello.name)))));
   for (const [base, d] of [...others].sort(([, p], [, q]) => echoName(p).localeCompare(echoName(q)))) {
     const r = arbOf(d.ip), name = echoName(d);
@@ -2466,7 +2661,7 @@ function drawDevices() {
       : d.echo && !d.logged && !d.error ? h('button', { class: 'small primary', disabled: !!d.asking, onclick: () => loginOther(d) }, icon('key'), d.asking ? 'Press its button…' : 'Log in') : null;
     devBox.append(h('div', { class: 'echo' }, h('span', { class: 'mini-puck' + (r && r.member ? ' on' : '') }),
       h('div', { class: 'echo-body' }, h('div', { class: 'echo-id' }, h('div', { class: 'echo-name' }, name), noteOf(d) ? h('div', { class: 'echo-note' }, noteOf(d)) : null, h('div', { class: 'echo-addr' }, shortAddr(base))),
-        h('div', { class: 'echo-meta' }, meta), login, dropButton(r, name, d.echo && d.echo.hello)),
+        h('div', { class: 'echo-meta' }, meta), login, dropButton(r, r ? peerLabel(r.node) : name, d.echo && d.echo.hello)),
       h('a', { class: 'echo-go', href: base + '/' + (location.hash.startsWith('#/') ? location.hash : ''), title: `${name}: its settings page`, 'aria-label': `Open the settings page of ${name}` }, icon('ext'))));
   }
   if (!others.size) devBox.append(h('div', { class: 'echo ghost' }, h('span', { class: 'mini-puck' }),
@@ -2532,6 +2727,8 @@ function keepFocus(box, draw) {
 
 // Words of a row: this Echo's table of settings first, another model's for what it has not got
 const metaOf = (n) => state.settings.find((x) => x.name === n) || [...others.values()].map((d) => d.state && d.state.settings.find((x) => x.name === n)).find(Boolean);
+// Rows of an export that are no setting of the table (settings.c settings_text): their words here
+const EXTRA_ROWS = { internet_time_server: { label: 'Time server', page: 'system', pretty: (v) => v || 'pool.ntp.org (the default)' } };
 
 // a row of the ring (ring.js): its group, words and values, resolved through every Echo's designs
 const ringMeta = (n) => ringRowMeta(n, [myRing, ...[...others.values()].map((d) => d.ring)]);
@@ -2540,6 +2737,7 @@ function pretty(name, raw) {
   if (raw === undefined) return '—';
   const rm = ringMeta(name);
   if (rm) return rm.pretty(raw);
+  if (EXTRA_ROWS[name]) return EXTRA_ROWS[name].pretty(raw);
   const s = metaOf(name);
   if (!s) return raw;
   if (s.type === 'bool') return raw === 'on' ? 'On' : 'Off';
@@ -2588,11 +2786,11 @@ const mxCols = () => [{ key: '', name: echo.hello.name, sub: `This Echo · ${mod
 // Every row any Echo has, as the pages have them: a setting of a model this Echo is not is a row like any other
 function mxNames(cols) {
   const names = [...new Set(cols.flatMap((c) => [...c.values.keys()]))];
-  const pageAt = (n) => { const s = metaOf(n), m = ringMeta(n), id = s ? pageOf(s) : m ? 'lights' : ''; return { id, at: pages.findIndex((p) => p.id === id) }; };
+  const pageAt = (n) => { const s = metaOf(n), m = ringMeta(n), id = s ? pageOf(s) : m ? 'lights' : EXTRA_ROWS[n] ? EXTRA_ROWS[n].page : ''; return { id, at: pages.findIndex((p) => p.id === id) }; };
   const order = new Map(names.map((n, i) => [n, [(pageAt(n).at + 99) % 99, ((state.settings.findIndex((x) => x.name === n) + 999) % 999), i]]));
   return names.sort((p, q) => { const a = order.get(p), b = order.get(q); return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]; });
 }
-const mxLabel = (n) => { const rm = ringMeta(n), s = metaOf(n); return rm ? rm.label : s ? label(s) : n; };
+const mxLabel = (n) => { const rm = ringMeta(n), s = metaOf(n); return rm ? rm.label : s ? label(s) : EXTRA_ROWS[n] ? EXTRA_ROWS[n].label : n; };
 
 function buildCompare(el) {
   const only = checkbox(mx.only, (v) => { mx.only = v; store('hm.mx.only', v); renderSync(); }, 'Only rows with a difference', 'mx only');
@@ -2637,7 +2835,7 @@ function drawSync() {
   const groups = hmmatrix.groups(cols, names, mxVal, grouped);
   const shown = names.filter((n) => mx.plan.has(n) || ((!mx.only || diff.includes(n)) && (!mx.q || mxLabel(n).toLowerCase().includes(mx.q) || n.includes(mx.q))));   // what is picked stays in view: Apply writes it
   mxStats.textContent = diff.length ? `${plural(diff.length, 'setting')} of ${names.length} differ${diff.length === 1 ? 's' : ''}` : `All ${names.length} settings the same`;
-  const titleOf = (n) => { const s = metaOf(n), id = s ? pageOf(s) : ringMeta(n) ? 'lights' : ''; return (pages.find((p) => p.id === id) || { title: 'Other' }).title; };
+  const titleOf = (n) => { const s = metaOf(n), id = s ? pageOf(s) : ringMeta(n) ? 'lights' : EXTRA_ROWS[n] ? EXTRA_ROWS[n].page : ''; return (pages.find((p) => p.id === id) || { title: 'Other' }).title; };
   const rows = [];
   for (const n of shown) {
     const t = titleOf(n), last = rows[rows.length - 1];
@@ -3322,7 +3520,7 @@ function homeRow() {
     const ksLabel = sc.kiosk ? ((sc.apps.find((a) => a.pkg === sc.kiosk) || {}).label || 'Kiosk Satellite') : '';
     const mine = sc.apps.filter((a) => !a.system && a.pkg !== sc.kiosk);
     const v = sc.home === null ? '-' : sc.home;
-    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'],
+    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'], ['@music', 'The music page'],
       ...(ksLabel ? [[sc.kiosk, ksLabel]] : []), ...mine.map((a) => [a.pkg, a.label])];
     if (v && v !== '-' && !opts.some(([p]) => p === v)) opts.push([v, `${v} (not installed)`]);
     const sig = JSON.stringify(opts);
@@ -3334,7 +3532,7 @@ function homeRow() {
   homeCtl.paint();
   return h('div', { class: 'row val' },
     h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('label', { for: 'home-sel' }, 'Home app')),
-      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face is hassmic\'s own.')),
+      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face and the music page are hassmic\'s own: on the music page the face still comes for requests, timers and calls, and gives way to the page again 15 s after.')),
     h('div', { class: 'ctl' }, sel));
 }
 
@@ -3684,6 +3882,84 @@ const ADDR_WHY = {
   bad: () => 'The Echo did not take the settings.',
 };
 
+// ---------------------------------------------------------------- the clock (sntp.c, discussion #268)
+
+// What does not work while nobody set the Echo's clock: a Dot has no battery for it, so it starts at 1970 after every
+// power cut, and only Home Assistant (over ESPHome) or, where the owner switched it on, an NTP server sets it
+const CLOCK_LOSES = ['Online updates, the plugin index and Download from Amazon: every certificate looks "not yet valid"',
+  'Replies, announcements and media from https:// addresses, and Music Assistant over https:// or wss://',
+  'The log\'s times: seconds since start in place of the date'];
+
+function clockCallout(c) {
+  const server = c.server || c.default;
+  // Home Assistant connected without having given the Echo its key: its time does not count (proto_esphome.c ask_time:
+  // the clock decides which certificates are taken, so only the keyed link may move it)
+  const k = state && state.ha_key, linked = !((state && state.warnings) || []).some((t) => /Home Assistant is not connected/.test(t));
+  const why = k && k.refused ? 'Home Assistant is connected, but its time sets the clock only over the encrypted link, and this Home Assistant is too old to give the Echo its encryption key (see above). '
+    : k && k.keyed === 0 && linked ? 'Home Assistant is connected, but its time sets the clock only over the encrypted link, and it has not given the Echo its encryption key yet. '
+    : 'It has no battery for its clock and gets the time from Home Assistant, which has not given it since the Echo started (over Wyoming it never does). ';
+  return h('div', { class: 'callout bad big' }, icon('warn'), h('div', { class: 'grow' },
+    h('p', {}, h('b', {}, 'This Echo does not know the time.')),
+    h('p', {}, !c.on ? why
+      : c.state === 'failed' ? ['Time from the internet is on, but ', h('code', {}, server), ' gave none: ', h('code', {}, c.error), '. ']
+      : ['Time from the internet is on: asking ', h('code', {}, server), '. '],
+      'Until it has the time, these do not work:'),
+    h('ul', {}, CLOCK_LOSES.map((t) => h('li', {}, t))),
+    h('p', {}, h('a', { href: '#/system/internet_time' }, c.on ? 'Time from the internet' : 'Turn on time from the internet'),
+      c.on ? [' · ', h('a', { href: '#/system/time-server' }, 'Time server')] : null)));
+}
+
+// Home Assistant before 2026.8 gives an ESPHome device its key over the plaintext link (anyone on the network could
+// read it); the Echo takes it only over an encrypted one, as Home Assistant 2026.8 and later send it (issue #310)
+function keyCallout() {
+  return h('div', { class: 'callout' }, icon('warn'), h('div', { class: 'grow' },
+    h('p', {}, h('b', {}, 'Home Assistant could not give this Echo its encryption key.')),
+    h('p', {}, 'Home Assistant older than 2026.8 sends the key unencrypted, where anyone on the network could read it, and the Echo refuses it that way. ',
+      'Voice works, but the link stays unencrypted and Home Assistant\'s time does not set the Echo\'s clock (online updates, the plugin index and Download from Amazon need that clock). ',
+      'Plugins\' switches and actions and Music Assistant\'s pairing token wait for the key too.'),
+    h('p', {}, 'Update Home Assistant to 2026.8 or later: it gives the key by itself at its next connection. Or set a key by hand over adb, as the user guide\'s "The encryption key" says. ',
+      'Until then ', h('a', { href: '#/system/internet_time' }, 'Time from the internet'), ' can set the clock.')));
+}
+
+let timeCtl;            // paints the Time card's rows (renderSystem)
+const timePaints = [];
+function clockRow() {
+  const now = h('div', { class: 'row-val' });
+  timePaints.push(() => {
+    const c = state.clock || {};
+    now.replaceChildren(...(c.from === 'ha' ? ['Set by Home Assistant'] : c.from === 'ntp' ? ['Set from the internet', h('span', { class: 'row-val-sub' }, c.server || c.default)]
+      : [h('span', { class: 'badge bad' }, 'Not set'), h('span', { class: 'row-val-sub' }, 'Nothing has given it the time since it started')]));
+  });
+  timeCtl = { paint: () => timePaints.forEach((f) => f()) };
+  return infoRow('Clock', 'Who set this Echo\'s time', 'A Dot has no battery for its clock: after a power cut it starts at 1970 until something sets it. Home Assistant does, over the ESPHome link; where Time from the internet is on, an NTP server does while Home Assistant has not.', null, null, now);
+}
+
+function timeServerRow() {
+  const val = h('div', { class: 'row-val' });
+  timePaints.push(() => { const c = state.clock || {}; val.replaceChildren(c.server ? c.server : `${c.default || 'pool.ntp.org'} (the default)`); });
+  return infoRow('Time server', 'Where Time from the internet asks', 'The NTP server the Echo asks when Time from the internet is on: pool.ntp.org by default, the public NTP pool. On a network kept off the internet, name your router or another NTP server on it (a host name or an IPv4 address). In the settings file and Compare & copy, with the switch.',
+    h('button', { onclick: timeServerDialog }, icon('pen'), 'Change…'), null, val);
+}
+
+function timeServerDialog() {
+  const c = state.clock || {};
+  const m = modal('Time server', 'time-server');
+  const i = h('input', { type: 'text', id: 'ntp-server', value: c.server || '', placeholder: c.default || 'pool.ntp.org', autocomplete: 'off', spellcheck: 'false', maxlength: '253' });
+  const msg = h('p', { class: 'help ask-msg' });
+  m.body.append(h('p', { class: 'help' }, 'A host name or an IPv4 address. Empty: the default, ', h('code', {}, c.default || 'pool.ntp.org'), '.'),
+    h('div', { class: 'field' }, h('label', { for: 'ntp-server' }, 'Server'), i), msg);
+  const save = h('button', { class: 'primary', onclick: async () => {
+    msg.textContent = '';
+    try {
+      const r = (await echo.call('POST', '/api/time', `server ${i.value.trim()}`)).json();
+      if (r.time !== 'saved') { msg.textContent = `Not saved: ${r.why || 'refused'}`; return; }
+      m.dlg.close(); toast('Saved'); await load();
+    } catch (e) { msg.textContent = errText(e); }
+  } }, 'Save');
+  m.foot.append(h('button', { type: 'button', onclick: () => m.dlg.close() }, 'Cancel'), save);
+  m.show(); i.focus();
+}
+
 let addrCtl;
 function addressRow() {
   const now = h('div', { class: 'row-val' }), btn = h('button', { onclick: addressDialog }, icon('pen'), 'Change…');
@@ -3820,6 +4096,7 @@ function addressDialog() {
 }
 
 function buildSystem(el, list) {
+  timePaints.length = 0;
   const file = h('input', { type: 'file', accept: '.conf,.txt,text/plain', class: 'hidden' });
   importMsg = h('pre', { class: 'help import-msg' });
   file.onchange = async () => {
@@ -3838,13 +4115,15 @@ function buildSystem(el, list) {
   el.append(flow([
     titled('This Echo', nameRow(), named('note', noteRow()), state.wifi !== undefined ? named('wifi', wifiRow()) : null,
       state.wifi !== undefined ? named('address', addressRow()) : null,
-      list.filter((s) => !s.name.startsWith('kiosk_') || state.kiosk_app).map(settingRow)),
+      list.filter((s) => s.group === 'System' && (!s.name.startsWith('kiosk_') || state.kiosk_app) && s.name !== 'internet_time').map(settingRow)),
+    titled('Time', named('clock', clockRow()), list.filter((s) => s.name === 'internet_time').map(settingRow), named('time-server', timeServerRow())),
     titled('Where software comes from', named('sources', sourcesBox)),
     titled('When something is wrong', named('log', logRow()),
       named('debug', infoRow('Debug access', 'A root shell over Wi-Fi for 30 minutes', act('Opens adb over Wi-Fi for 30 minutes: a root shell on this Echo for anyone on your network while it is open. Only for troubleshooting. Opening needs a press of the action button, even from an approved browser.'), adbBox)),
       named('restart', infoRow('Restart', 'Back in about a minute, nothing is forgotten', HELP.restart.help, h('button', { onclick: restartEcho }, 'Restart…'))),
       named('factory-reset', infoRow('Factory reset', 'Forgets everything this Echo was told', ('Forgets everything this Echo was told: settings, name, Home Assistant\'s key, approved browsers, Bluetooth pairings, and its Wi-Fi networks. It then waits to be set up again, like after the install: the Home Assistant app finds it over Bluetooth. The same as holding the action button for 10 seconds.'.replace(echo.hello.action === 'volume_keys' ? / The same as holding.*$/ : /^$/, '')),
         h('button', { class: 'danger', onclick: factoryReset }, 'Factory reset…')))),
+    titled('What the log keeps', named('log-detail', logDetailRow()), list.filter((s) => s.group === 'Log').map(settingRow)),
     titled('Backup', named('settings-file', infoRow('Settings file', 'All settings as a text file', ['All settings except what belongs to this one Echo (its name, keys, pairings), as a text file. Import it on another Echo, keep it as a backup, or give it to ', h('code', {}, 'scripts/setup.sh --preset'), ' so the next Echo you install starts with these settings.'],
       [h('button', { onclick: exportFile }, icon('down'), 'Export'), h('button', { onclick: () => file.click() }, icon('up'), 'Import…'), file], h('div', { class: 'row-x' }, importMsg)))),
     h('div', { class: 'card', id: 'browsers' },
@@ -3978,7 +4257,7 @@ async function restartEcho() {
 // Factory reset (main.c core_reset): root wipes state/ and the Wi-Fi networks, the Echo leaves the network
 async function factoryReset() {
   if (!await ask({ title: 'Factory reset?', ok: 'Reset', danger: true, body: [
-    `${echo.hello.name} forgets its settings, its name, Home Assistant's key, the browsers approved here, its Bluetooth pairings and its Wi-Fi networks, and leaves the network.`,
+    `${echo.hello.name} forgets its settings, its note, Home Assistant's key, its plugins, your own sounds and light ring designs, the browsers approved here, its Bluetooth pairings and its Wi-Fi networks, and leaves the network.`,
     'Then it waits with the orange setup spinner on the ring: set it up again with the Home Assistant app (Settings, Devices, Add device), which finds it over Bluetooth. Home Assistant has to add it again too.'] })) return;
   try { await echo.call('POST', '/api/reset', 'reset'); toast(`${echo.hello.name} is resetting and leaves the network: set it up again with the Home Assistant app`); }
   catch (e) { toast(errText(e)); }
@@ -3991,6 +4270,7 @@ function renderSystem() {
   if (noteCtl) noteCtl.paint();
   if (wifiCtl) wifiCtl.paint();
   if (addrCtl) addrCtl.paint();
+  if (timeCtl) timeCtl.paint();
   const s = state.adb;
   // what the Echo says a press would serve now (state.button): this page's adb, or it is not said to wait
   const b = state.button || { holds: s.waiting ? 'adb' : 'none', mine: s.waiting, left_s: 0 }, own = s.waiting && b.holds === 'adb' && b.mine;
@@ -4035,6 +4315,19 @@ function logLine(l) {
 function logRow() {
   return infoRow('Log', 'What the Echo did: the first place to look', 'What hassmic, the firewall and updates wrote, newest at the bottom: the first place to look when something does not work, and what to attach to a bug report. It travels unencrypted, like everything on this page, so someone watching your network can read it: names, addresses and when the Echo was spoken to.',
     h('button', { onclick: logDialog }, icon('file'), 'Show log…'));
+}
+
+// What the log keeps (settings.c, issue #363): the words, and the detail of each part, off again a day after it was
+// switched on (state.log_left: seconds, -1 none on)
+function logDetailRow() {
+  const val = h('div', { class: 'row-val' });
+  timePaints.push(() => {
+    const l = state.log_left;
+    val.replaceChildren(l === undefined || l === -1 ? 'Slim: no detail switched on'
+      : l === -2 ? 'Detail stays on until the Echo has the time again, then for what is left of its day (a day of running at most)'
+      : l === 0 ? 'Detail goes off in a moment' : `Detail goes off in ${l >= 5400 ? `${Math.round(l / 3600)} h` : `${Math.max(1, Math.round(l / 60))} min`}`);
+  });
+  return infoRow('Log detail', 'Slim by default; detail for troubleshooting', 'By default the log keeps what an owner needs: the start, errors, what changed, and a line for each request. Each part below adds its detail while it is on, and all of it goes off again a day after the last one was switched on.', null, null, val);
 }
 
 function logDialog() {
