@@ -156,9 +156,10 @@ wifi_conf() {
     WIFI_NEW=
     [ -f secrets/wifi.conf ] && return 0
     if [ -z "$DRY" ]; then
-        # the Echo's own scan; scan_results: bssid, frequency, signal, flags, ssid (tab separated), header first
+        # the Echo's own scan; scan_results: bssid, frequency, signal, flags, [country,] ssid (tab separated), header
+        # first; the SSID is the last field (the Dot 5 prints a country_code column before it, issue #252)
         heard=$(adb shell 'W="wpa_cli -i wlan0 -p /data/misc/wifi/sockets"; $W status >/dev/null 2>&1 || { start wpa_supplicant; sleep 3; }
-            $W scan >/dev/null; sleep 5; $W scan_results' 2>/dev/null | tr -d '\r' | awk -F'\t' 'NR > 1 && $5 != "" { print $5 }' |
+            $W scan >/dev/null; sleep 5; $W scan_results' 2>/dev/null | tr -d '\r' | awk -F'\t' 'NR > 1 && NF >= 5 && $NF != "" { print $NF }' |
             sed 's/\\"/"/g' | while IFS= read -r l; do printf '%b\n' "$l"; done | sort -u)   # wpa_cli writes \xNN, \\, \"
         if [ -n "$heard" ]; then info "Networks the Echo hears:"; printf '%s\n' "$heard" | head -20 | sed 's/^/      /'
         else warn "Could not list the networks the Echo hears: the name is not checked, type it exactly."; fi
@@ -1018,12 +1019,14 @@ done_screen() {
     tell "Add it in Home Assistant" \
         "Settings → Devices & services → discovered ESPHome \"$SAT_NAME\" → Add, and give it its name there" \
         "${DIM}(not listed? Add ESPHome by hand: ${SAT_IP:-its IP}, port 26053, no encryption key)$N" \
+        "${DIM}Home Assistant 2026.8 or later then gives the Echo its encryption key by itself; an older one cannot,$N" \
+        "${DIM}and without the key Home Assistant does not set the Echo's clock (the wiki: In Home Assistant, \"The encryption key\").$N" \
         "Then pick an Assist pipeline (and the wake word) in its settings, and under Configure tick" \
         "\"Allow the device to perform Home Assistant actions\": the words of Bluetooth connection announcements" \
         "and the fallback of the Echos' wake word arbitration need it."
     tell "Its settings page" \
         "http://${SAT_IP:-<its IP>}:28931/ (log in with a press of the action button)" \
-        "${DIM}Features, settings Home Assistant does not show, the other Echos; export the settings for the next Echo.$N"
+        "${DIM}Features, settings Home Assistant does not show, the other Echos.$N"
     [ -n "$SAT_TOKEN" ] && tell "Music Assistant (optional)" \
         "It finds the Echo by itself; to play on it, pair it with this token:" \
         "$B$SAT_TOKEN$N" \
@@ -1032,6 +1035,9 @@ done_screen() {
         "The Echo opens it by itself. Do its setup from this PC, where you can paste the Home Assistant token:" \
         "http://${SAT_IP:-<its IP>}:2324" \
         "${DIM}Leave its voice assistant off. Scanning a QR code needs \"Kiosk Satellite camera\" on the settings page.$N"
+    tell "The next Echo" \
+        "scripts/setup.sh${DEVICE:+ $DEVICE} --restart" \
+        "${DIM}With this one's settings: export them on its settings page first; the install step asks for the file.$N"
     warn "Back up secrets/update.key: it signs your updates."
     local l; for l; do info "$l"; done
     printf '\n'

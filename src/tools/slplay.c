@@ -1,7 +1,8 @@
 /*
  * slplay - raw PCM through Android's AudioFlinger, as hassmic's players play it (audio_android.c: OpenSL ES, the music
  * stream): the Android models' mixplay.  The music stream's volume index applies, so what it plays at each index is what
- * hassmic's sounds do there (tools/vol-curve.py measures the curve with it).
+ * hassmic's sounds do there (tools/vol-curve.py measures the curve with it).  Built with the model's board.c: the player
+ * takes the path hassmic's take there (board.sl_perf_none), whose timing and cold start differ (tools/cold-lead.py).
  *
  *   slplay [-r rate] [-c channels] < pcm      s16le, default 48000 Hz mono; plays to the end of its input
  */
@@ -14,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include "board.h"
 
 #define NBUF 4
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -62,8 +65,11 @@ int main(int argc, char **argv)
     const SLInterfaceID ids[] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_ANDROIDCONFIGURATION };
     const SLboolean req[] = { SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE };
     if ((*e)->CreateAudioPlayer(e, &po, &src, &sink, 2, ids, req)) { fprintf(stderr, "slplay: no player (%u Hz, %u ch)\n", rate, ch); return 1; }
-    SLAndroidConfigurationItf cfg; SLint32 type = SL_ANDROID_STREAM_MEDIA;
-    if (!(*po)->GetInterface(po, SL_IID_ANDROIDCONFIGURATION, &cfg)) (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &type, sizeof type);
+    SLAndroidConfigurationItf cfg; SLint32 type = SL_ANDROID_STREAM_MEDIA; SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
+    if (!(*po)->GetInterface(po, SL_IID_ANDROIDCONFIGURATION, &cfg)) {
+        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &type, sizeof type);
+        if (board.sl_perf_none) (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+    }
     if ((*po)->Realize(po, SL_BOOLEAN_FALSE) || (*po)->GetInterface(po, SL_IID_PLAY, &play) ||
         (*po)->GetInterface(po, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &q) || (*q)->RegisterCallback(q, done, NULL)) {
         fprintf(stderr, "slplay: player refused\n"); return 1;

@@ -4,12 +4,12 @@ info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pai
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
 rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
 import asyncio, os, signal, subprocess
-from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, TextSensorInfo, TextSensorState, SensorInfo
+from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
 from aiosendspin.noise.pairing_token import decode_psk_token
-from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server
+from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, stall_go, fetches
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 16953, 16954, 16955, 16966, 16967
 TLS12_PORT = 16968
@@ -21,14 +21,16 @@ async def main(e):
     await cli.connect(login=True)
     info = await cli.device_info()
     check(info.name == "echo-dot" and info.friendly_name == "Echo Dot", f"device info: {info.name!r} / {info.friendly_name!r}")
-    check(info.voice_assistant_feature_flags == 61, f"voice assistant feature flags = {info.voice_assistant_feature_flags}")
+    # VOICE_ASSISTANT, API_AUDIO, TIMERS, ANNOUNCE, START_CONVERSATION, WAKE_WORD_AUDIO (no SPEAKER: replies are fetched)
+    check(info.voice_assistant_feature_flags == 189, f"voice assistant feature flags = {info.voice_assistant_feature_flags}")
     check(info.webserver_port == WEB, f"device info: settings page port {info.webserver_port} (Home Assistant's \"Visit\" link)")
     entities, _ = await cli.list_entities_services()
     mp = [e for e in entities if isinstance(e, MediaPlayerInfo)]
     check(len(mp) == 1 and len(mp[0].supported_formats) == 2 and mp[0].supported_formats[1].sample_rate == 48000,
           f"media player entity with formats: {[(f.format, f.sample_rate, int(f.purpose)) for f in mp[0].supported_formats] if mp else None}")
-    # API 1.15: the media player's features are its own from 1.11 on, the ones 1.10 implied; the capabilities from 1.15
-    check(cli.api_version == APIVersion(1, 15), f"API version {cli.api_version}")
+    # API 1.19 (esphome_api.h): the media player's features are its own from 1.11 on, the ones 1.10 implied; the
+    # capabilities from 1.15, the Sendspin pairing token's request 1.19
+    check(cli.api_version == APIVersion(1, 19), f"API version {cli.api_version}")
     old = MediaPlayerInfo().feature_flags_compat(APIVersion(1, 10))
     check(mp[0].feature_flags_compat(cli.api_version) == old, f"media player features as before 1.11: {mp[0].feature_flags_compat(cli.api_version)} = {old}")
     caps = await cli.device_capabilities_compat(info)
@@ -47,7 +49,7 @@ async def main(e):
     by = {e.object_id: e for e in entities}
     check("noise_suppression_level" not in by and "auto_gain" not in by and "mic_volume_multiplier" not in by
           and "mic_level" not in by and "noise_reduction" not in by
-          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SwitchInfo), "settings entities listed: the lean set")
+          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SelectInfo), "settings entities listed: the lean set")
     ps = {x["name"]: x for x in page.state()["settings"]}
     check((ps["mic_level"]["min"], ps["mic_level"]["max"]) == (-35, -15) and ps["noise_reduction"]["choices"] == ["off", "low", "medium", "high"],
           "mic level and noise reduction on the settings page")
@@ -77,11 +79,11 @@ async def main(e):
     check(last(lauto.key, SwitchState) is True and last(lbright.key, NumberState) == 80,
           f"auto brightness on as in stock: auto {last(lauto.key, SwitchState)}, level {last(lbright.key, NumberState)}")
     page.set(mic_level=-20)
-    cli.switch_command(by["wake_sound"].key, False)
-    await until(lambda: last(by["wake_sound"].key, SwitchState) is False and pv("mic_level") == -20)
-    check(pv("mic_level") == -20 and any(isinstance(x, SwitchState) and x.key == by["wake_sound"].key and x.state is False for x in states),
+    cli.select_command(by["wake_sound"].key, "Off")
+    await until(lambda: last(by["wake_sound"].key, SelectState) == "Off" and pv("mic_level") == -20)
+    check(pv("mic_level") == -20 and any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in states),
           "setting commands reflected in state (page and Home Assistant)")
-    cli.switch_command(by["wake_sound"].key, True); await until(lambda: last(by["wake_sound"].key, SwitchState) is True)
+    cli.select_command(by["wake_sound"].key, "On"); await until(lambda: last(by["wake_sound"].key, SelectState) == "On")
     got = [x.state for x in states if isinstance(x, TextSensorState) and x.key == tok.key]
     check(got == [], f"no token state over plaintext (fake_ha_esphome_timers.py: over the keyed link): {len(got)} states")
     wu = by.get("web_ui_address")
@@ -109,8 +111,8 @@ async def main(e):
     async def handle_audio(data, *_): mic.extend(data); chunks.append(len(data))
     finished = []
     async def handle_finished(msg): finished.append(msg.success)
-    cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
-                                  handle_announcement_finished=handle_finished)
+    unsub_va = cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished)
     await sync(cli)
 
     proc.send_signal(signal.SIGUSR1)                                           # "wake word"
@@ -122,6 +124,8 @@ async def main(e):
     # 800 ms of silence first, for Home Assistant's VAD and STT (issue #80), at once: ahead of the ring's replay
     check(len(mic) > LEAD_IN and not any(mic[:LEAD_IN]), f"the request opens with {LEAD_IN} bytes of silence")
     # the PC's wake word ended 128 ms before it was heard (as Pryon's do): that much from the ring, then the live 50 ms blocks
+    # (the first live one waited for: speech() can return on the lead-in and half the replay, CI)
+    await until(lambda: 1600 in chunks)
     ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
     check(ahead == 4096, f"what was said between the wake word's end and its detection sent ahead of the live stream: {ahead} bytes")
     check(8000 < pk <= 29100, f"mic audio brought up to speech level, peaks limited below full scale: peak {pk}")
@@ -157,6 +161,47 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
     page.set(wake_word_in_request="off")
+
+    # Home Assistant asks for the wake word's audio (subscription flag WAKE_WORD_AUDIO, Home Assistant 2026.12 with its
+    # Voice Support app's wake word check): the run opens on the word, from 100 ms ahead of it, its id and length up to
+    # the detection in the start (wake_word_id, wake_word_audio_bytes), at once (issue #393: the app picks a satellite
+    # ~0.5 s after the first one's start), and the stream goes on whole, no lead-in: the app says where the word ends
+    unsub_va(); await sync(cli)
+    ww = []
+    async def start_ww(conv_id, flags, settings, phrase, wake_word_audio):
+        ww.append((phrase, wake_word_audio)); started.set(); return 0
+    unsub_va = cli.subscribe_voice_assistant(handle_start=start_ww, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished, wake_word_audio=True)
+    await sync(cli)
+    started.clear(); chunks.clear(); mic.clear(); proc.send_signal(signal.SIGUSR1)
+    await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: 1600 in chunks)
+    phrase, wa = ww[-1] if ww else (None, None)
+    n = wa.audio_bytes if wa else 0
+    # 572 ms from 100 ms ahead of the word to its end, made whole 10 ms (Home Assistant skips whole chunks) by 8 ms more
+    # audio ahead of it: 580 ms
+    check(phrase == "Alexa" and wa is not None and wa.wake_word_id == "alexa" and n == 580 * 32,
+          f"asked for: the wake word's id and length in the start, whole 10 ms: {phrase}, {wa}")
+    check(len(mic) > n and any(mic[:n]), f"the word first ({n} bytes, not silence)")
+    # no lead-in anywhere: the replay alone ahead of the first live block (with it, 25600 bytes more)
+    ahead = sum(chunks[:chunks.index(1600)]) if 1600 in chunks else None
+    check(ahead == 24000 + 8 * 32, f"the setting's replay and the 8 ms put ahead of it, no lead-in: {ahead} bytes ahead of the live stream")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)     # Home Assistant took the word
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+    # its check refused the word: the run ends (its event and the error ring: fake_ha_esphome_buttons.py)
+    started.clear(); stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_REJECTED, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: stopped); await sync(cli)
+    check(stopped, f"a refused wake word ends the run: stops {stopped}")
+    unsub_va(); await sync(cli)
+    unsub_va = cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio,
+                                             handle_announcement_finished=handle_finished)
+    await sync(cli)
 
     # another wake word, picked in Home Assistant: kept, and named in the pipeline request (HA's duplicate check keys on it)
     await cli.set_voice_assistant_configuration(["echo-de"]); await sync(cli)
@@ -200,11 +245,11 @@ async def main(e):
     async def stop2(*a): pass
     cli2.subscribe_voice_assistant(handle_start=start2, handle_stop=stop2)
     await sync(cli2); n1 = len(states)
-    cli2.switch_command(by["wake_sound"].key, False)
-    ws = lambda sts: any(isinstance(x, SwitchState) and x.key == by["wake_sound"].key and x.state is False for x in sts)
+    cli2.select_command(by["wake_sound"].key, "Off")
+    ws = lambda sts: any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in sts)
     await until(lambda: ws(states[n1:]) and ws(states2))
     check(ws(states[n1:]) and ws(states2), "a change made by one client reaches both")
-    cli2.switch_command(by["wake_sound"].key, True); await until(lambda: last(by["wake_sound"].key, SwitchState) is True)
+    cli2.select_command(by["wake_sound"].key, "On"); await until(lambda: last(by["wake_sound"].key, SelectState) == "On")
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     check(not started2.is_set(), "the voice assistant stays with the first subscriber")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
@@ -260,19 +305,99 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
     await sync(cli)
 
-    # streaming TTS: URL arrives with RUN_START, playback may begin at INTENT_PROGRESS, long before TTS_END
-    before = os.path.getsize(play); finished.clear(); started.clear()
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": f"http://127.0.0.1:{HTTP_PORT}/stream.wav"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+    # Streaming TTS: the URL comes at RUN_START, the fetch at INTENT_PROGRESS
+    http, https = f"http://127.0.0.1:{HTTP_PORT}", f"https://127.0.0.1:{HTTPS_PORT}"
+
+    def player_states(n): return [int(s.state) for s in states[n:] if isinstance(s, MediaPlayerEntityState)]
+
+    async def idle(n):
+        check(await until(lambda: player_states(n)[-2:] == [2, 1], 10), "media player went from playing to idle")
+
+    async def stream(url, busy=False):
+        before = os.path.getsize(play); finished.clear(); started.clear(); fetches.clear()
+        proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5); started.clear()
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": url})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
+        n = len(states)
+        if busy:
+            cli.media_player_command(mp[0].key, media_url=http + "/long.wav?s=3")
+            await until(lambda: os.path.getsize(play) > before)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+        return before, n
+
+    def tts_end(url, follow=False):
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": url})
+        if not follow: cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+
+    url = http + "/stream.wav"
+    before, _ = await stream(url)
     await until(lambda: os.path.getsize(play) > before, 3)
     early = os.path.getsize(play) - before
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/stream.wav"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    tts_end(url)
     await until(lambda: os.path.getsize(play) - before >= 48000 and finished)
     check(early > 0 and os.path.getsize(play) - before == 48000 and finished == [True],
           f"streaming reply starts at INTENT_PROGRESS and plays once: early={early}, total={os.path.getsize(play) - before}, finished={finished}")
+
+    # The same URL again in a new run, a stop, a follow-up (the old RUN_END omitted: it would end the follow-up).
+    # A second fetch would report PLAYING as TTS_END is handled, before sync returns
+    for how in ("finish", "stop", "HTTPS follow-up"):
+        follow = how == "HTTPS follow-up"
+        path = "/long.wav?s=3" if how == "stop" else "/stream.wav"
+        url = (https if follow else http) + path
+        before, _ = await stream(url)
+        if how == "stop":
+            await until(lambda: os.path.getsize(play) > before)
+            cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP)
+        if follow:
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
+            await asyncio.wait_for(started.wait(), 5)
+        check(await until(lambda: finished == [True]), f"stream finished before TTS_END ({how})")
+        got = os.path.getsize(play) - before; n = len(states)
+        tts_end(url, follow); await sync(cli)
+        played = 0 < got < 288000 if how == "stop" else got == 48000
+        check(played and 2 not in player_states(n) and fetches[path] == 1 and finished == [True] and os.path.getsize(play) - before == got,
+              f"late TTS_END ({how}): {got} bytes, fetches={fetches[path]}, finished={finished}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of the follow-up"})
+    await sync(cli)
+
+    # The rest held back past the read limit (5 s here).  Over HTTPS the decoder can be seconds behind the transfer
+    for server, path, size, stop in ((http, "/stall.wav", 48000, False), (https, "/stall.wav?s=6", 576000, False),
+                                     (http, "/stall.wav", 48000, True)):
+        stall_go.clear()
+        before, _ = await stream(server + path)
+        if stop:
+            await until(lambda: os.path.getsize(play) > before)
+            cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP)
+        check(await until(lambda: finished == [True], 20), "stalled stream finished before TTS_END")
+        got = os.path.getsize(play) - before; n = len(states); stall_go.set()
+        tts_end(server + path); await sync(cli)
+        if not stop: await until(lambda: len(finished) == 2, 20)
+        total = os.path.getsize(play) - before
+        if stop:
+            check(0 < got <= size - 24000 and 2 not in player_states(n) and fetches[path] == 1 and total == got and finished == [True],
+                  f"TTS_END after a stop during the wait: {got} bytes, then {total}, fetches={fetches[path]}, finished={finished}")
+        else:
+            check(got == size - 24000 and fetches[path] == 2 and total == got + size and finished == [True, True],
+                  f"stream cut by the read limit ({server}) fetched again whole at TTS_END: {got} bytes, then {total}, "
+                  f"fetches={fetches[path]}, finished={finished}")
+
+    # Busy, a failed fetch before playback, or a WAV with just its headers.  For the first two, other media's
+    # played() clears tts_expected.  For the empty WAV the reply's own played() does
+    for how, path, media in (("busy", "/stream.wav", 288000), ("404", "/missing.wav?once", 48000), ("empty", "/empty.wav?once", 0)):
+        before, n = await stream(http + path, busy=how == "busy")
+        await idle(n)
+        if how == "404":
+            n = len(states)
+            cli.media_player_command(mp[0].key, media_url=http + "/a.wav")
+            await idle(n)
+        got = os.path.getsize(play) - before
+        count = 1 if how == "busy" else 2
+        check(await until(lambda: finished == [how == "empty"]), f"first attempt reported before TTS_END ({how})")
+        tts_end(http + path)
+        await until(lambda: len(finished) == 2)
+        reply = os.path.getsize(play) - before - got
+        check(got == media and fetches[path] == count and reply == 48000 and finished == [how == "empty", True],
+              f"retry at TTS_END ({how}): {got} bytes of media, then {reply} of the reply, fetches={fetches[path]}, finished={finished}")
 
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/a.wav", 15, "hello",
@@ -318,6 +443,73 @@ async def main(e):
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response("https://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success and os.path.getsize(play) == before, "unreachable HTTPS URL reports failure")
+
+    # Long addresses (issue #375): a signed or stream URL of 1100 to 1600 bytes was cut at 1023 and the cut one fetched.
+    # Whole up to HTTP_URL_MAX - 1 (8191) bytes, over plain HTTP and HTTPS; a longer one (or one with a NUL) is fetched
+    # not at all: an announcement finished as not played, the media player idle, a chime left out, a reply none
+    URL_MAX = 8191
+    def padded(base, n, tag):                       # an address of exactly n bytes, its path unique by tag
+        head = f"{base}/a.wav?{tag}="
+        return head + "x" * (n - len(head))
+    for base, n in ((http, 1500), (https, 3000), (http, URL_MAX), (https, URL_MAX)):
+        url = padded(base, n, f"long{n}{base[:5]}"); path = url[len(base):]
+        before = os.path.getsize(play)
+        res = await cli.send_voice_assistant_announcement_await_response(url, 15, "long")
+        check(res.success and os.path.getsize(play) - before == 48000 and fetches[path] == 1,
+              f"an announcement's address of {n} bytes over {base.split(':')[0]}: fetched whole and played: {os.path.getsize(play) - before} bytes, fetched {fetches[path]}x")
+    before = os.path.getsize(play); n = len(states)
+    url = padded(http, 1600, "mp"); cli.media_player_command(mp[0].key, media_url=url)
+    await idle(n)
+    check(os.path.getsize(play) - before == 48000 and fetches[url[len(http):]] == 1, "play_media with an address of 1600 bytes played whole")
+    for base in (http, https):
+        url = padded(base, URL_MAX + 1, f"over{base[:5]}"); path = url[len(base):]
+        before = os.path.getsize(play)
+        res = await cli.send_voice_assistant_announcement_await_response(url, 15, "too long")
+        check(not res.success and os.path.getsize(play) == before and not fetches[path],
+              f"an announcement's address of {URL_MAX + 1} bytes over {base.split(':')[0]}: not played, not fetched (success {res.success})")
+    before = os.path.getsize(play); n = len(states)
+    url = padded(http, 9000, "mpover"); cli.media_player_command(mp[0].key, media_url=url)
+    await until(lambda: player_states(n)[-1:] == [1], 5)
+    await asyncio.sleep(0.5)
+    check(player_states(n) == [1] and os.path.getsize(play) == before and not fetches[url[len(http):]],
+          f"play_media with an address of 9000 bytes: idle at once, not fetched: states {player_states(n)}")
+    check("media: play_media: an address of 9000 bytes, longer than the 8191 this Echo takes: not fetched" in e.log()
+          and "media: announcement: an address of 8192 bytes, longer than the 8191 this Echo takes: not fetched" in e.log(),
+          "the log says why, with the length only")
+    chime = padded(http, 9000, "chime")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav", 15, "no chime", chime)
+    check(res.success and os.path.getsize(play) - before == 48000 and not fetches[chime[len(http):]],
+          f"a chime's address too long: left out, the message played: {os.path.getsize(play) - before} bytes")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav\0/b.wav", 15, "nul")
+    check(not res.success and os.path.getsize(play) == before and "media: announcement: an address with a NUL byte in it" in e.log(),
+          "an address with a NUL byte in it: not played")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav?longhead", 15, "long header")
+    check(res.success and os.path.getsize(play) - before == 48000,
+          f"a header line of 1023 bytes over plain HTTP: the head read to its end, the body played: {os.path.getsize(play) - before} bytes")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav?x y", 15, "space")
+    check(not res.success and os.path.getsize(play) == before and not any(k.startswith("/a.wav?x") for k in fetches),
+          "an address with a space in it over plain HTTP: refused, nothing sent (the request line would end there)")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}?q=1", 15, "no slash")
+    check(res.success and os.path.getsize(play) - before == 48000 and fetches["/?q=1"] == 1,
+          f"an address with a query and no path asks for /?q=1: {dict((k, v) for k, v in fetches.items() if k.startswith('/?'))}")
+    # a reply's address too long (RUN_START's and TTS_END's url): no reply fetched, the run ends as one without
+    reply = padded(http, 9000, "reply")
+    finished.clear(); started.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5); started.clear()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": reply})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
+    tts_end(reply)
+    await sync(cli); await asyncio.sleep(0.5)
+    check(not fetches[reply[len(http):]] and "media: reply: an address of 9000 bytes" in e.log(), "a reply's address too long: not fetched, said")
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    check(True, "the next wake word starts a run after it")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    await sync(cli)
 
     dnd = by.get("do_not_disturb")
     check(isinstance(dnd, SwitchInfo), "do not disturb switch listed")
@@ -372,4 +564,4 @@ async def main(e):
     # Debug access: on the settings page only, with a press of its own (tests/fake_web.py)
     check("debug_access_adb" not in by, "no debug access switch in Home Assistant")
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT))
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_MEDIA_WAIT": "5"}, log=True)   # the read limit: 5 s, not 15 (the hold-ups above)

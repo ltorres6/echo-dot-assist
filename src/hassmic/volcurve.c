@@ -24,6 +24,22 @@ const struct board_vol board_vol_laser[] = {
     { 0, -50 }, { 10, -34.5f }, { 20, -28.3f }, { 30, -21.2f }, { 40, -14.3f }, { 50, -10.3f }, { 60, -4.4f },
     { 70, -2.5f }, { 80, -1.1f }, { 90, -0.3f }, { 100, 0 }, { -1, 0 } };
 
+/* the Echo Dot 4's (brownie), dB under volume 100 (2026-12-18, on one unit with the TAS5805M at its stock 110, as the
+ * reporter's of issue #388): a 4-tone multitone (470/1070/2230/3770 Hz, -30 dBFS each, three 1 s bursts a step) played
+ * by mixplay on the Music stream with even steps off (so MainVolume alone sets the level), recorded by a studio
+ * microphone on a PC (fixed gain, peaks -8 dBFS at 100), each tone in a narrow band with the noise beside it taken off;
+ * every 5 points from 100 down to 0 and back up, volume 60 measured again every 5 steps for drift.  The two passes
+ * agree within 0.5 dB from 10 up, 470/1070/2230 within ~1 dB of each other at every step (no loudness dependent EQ);
+ * 3770 Hz wandered by several dB at the same volume and is left out.  Bursts, not a steady tone: after ~4.5 s of one
+ * the tones drift apart by up to 5 dB (an adaptive EQ in the DSP, not a fade).  5 is at the room's noise (the passes
+ * -68 and -62), 0 silent.  This replaces the curve of 2026-12-06, taken by the Echo's own microphones: it flattened
+ * above 50 (-4.4 dB at 50, 80 to 100 within 1.2 dB), which the output does not do, so even steps put volume 90 at
+ * mixer 50, 20 dB down (issue #388).  Not measured on a MAX98396 board. */
+const struct board_vol board_vol_brownie[] = {
+    { 0, -80 }, { 5, -65.0f }, { 10, -58.4f }, { 15, -55.1f }, { 20, -48.3f }, { 25, -44.9f }, { 30, -37.8f },
+    { 35, -34.2f }, { 40, -26.8f }, { 45, -24.2f }, { 50, -19.7f }, { 55, -17.3f }, { 60, -12.6f }, { 65, -11.1f },
+    { 70, -8.8f }, { 75, -7.9f }, { 80, -5.8f }, { 85, -5.4f }, { 90, -2.8f }, { 95, -2.1f }, { 100, 0 }, { -1, 0 } };
+
 float board_vol_db(int v)
 {
     const struct board_vol *c = board.volume_curve;
