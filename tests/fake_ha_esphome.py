@@ -94,8 +94,9 @@ async def main(e):
     check("arbitration_id" not in by and "join_arbitration_network" not in by and pv("arbitration") == 1 and isinstance(apeers, SensorInfo),
           "arbitration on by default (the page), peers sensor, no ID entity, no join switch")
     svcs = (await cli.list_entities_services())[1]
-    check(sorted((v.name, [(x.name, int(x.type)) for x in v.args]) for v in svcs) == [("alarms", [("at", 3)]), ("arbitration_key", [("network", 3), ("key", 3)]), ("drop_in", [("target", 3)])],
-          "actions \"alarms\" (at: string), \"arbitration_key\" (network, key: strings) for other Echos to hand over their network, \"drop_in\" (target: string)")
+    check(sorted((v.name, [(x.name, int(x.type)) for x in v.args]) for v in svcs) == [("alarm_remove", [("id", 3)]), ("alarm_set", [("id", 3), ("time", 3), ("days", 3), ("label", 3), ("volume", 1), ("enabled", 0)]),
+           ("alarm_snooze", [("id", 3), ("minutes", 1)]), ("alarms", []), ("arbitration_key", [("network", 3), ("key", 3)]), ("drop_in", [("target", 3)])],
+          "the alarm actions, \"arbitration_key\" (network, key: strings) for other Echos to hand over their network, \"drop_in\" (target: string)")
     check(conf().get("noise_reduction") == "off" and conf().get("mic_level") == "-20", f"settings persisted: {conf()}")
     cfg = await cli.get_voice_assistant_configuration(5)
     avail = sorted((w.id, w.wake_word, list(w.trained_languages)) for w in cfg.available_wake_words)

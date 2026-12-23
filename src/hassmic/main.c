@@ -60,6 +60,8 @@
 #include "call.h"
 #include "duck.h"
 #include "ringstop.h"
+#include "alarmclock.h"
+#include "json.h"
 #include "micdenoise.h"
 #include "earsup.h"
 #include "afemeta.h"
@@ -3194,7 +3196,10 @@ static long long mono_ms(void);
  * still runs, and must not silence the others.  One ring for all of them; each new one gives the ring its full time
  * again; one press stops them all (the Echo cannot ask which).  Home Assistant sees "Timer ringing" and their names. */
 #define RINGING_MAX 4
-static struct { char id[40], name[64]; } ringing[RINGING_MAX];  /* lock held: in the order they finished */
+static void mix_apply(void);
+static void alarm_past(const char *id, const char *end);
+static struct { char id[40], name[64]; int alarm, volume; } ringing[RINGING_MAX];  /* lock held: in the order they finished;
+ * alarm: one of the Echo's own (alarms); volume: its own in percent, 0 none */
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
 static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
@@ -3207,15 +3212,20 @@ static const enum sound timer_sounds[] = { [TIMER_SOUND_TIMER] = SND_TIMER, [TIM
 
 /* Timers that run (core_timer_running): Home Assistant tells a satellite of each of its timers as it starts and changes,
  * with the seconds left, and nobody else (an Assist timer is no entity), so the Echo is where they can be read.  The end
- * is kept on the monotonic clock: Home Assistant's time moves the wall clock under it (clock.c).  One Home Assistant
- * never finished (it restarted: its timers live in memory only) goes TIMER_STALE_MS after its end, from the earcon
- * thread (timers_prune); a paused one stays until it is resumed or cancelled, or the table is full: the oldest paused
- * one goes first (one Home Assistant forgot while paused would hold a slot for good), else the oldest */
+ * is kept on the monotonic clock: Home Assistant's time moves the wall clock under it (clock.c).  Home Assistant keeps
+ * its timers in memory only, so the Echo keeps them too (state/timers, by the wall clock) and rings one Home Assistant
+ * has not finished TIMER_OWN_MS after its end: it restarted, or the link is down (timers_overdue, the earcon thread).
+ * A paused one stays until it is resumed or cancelled, or the table is full: the oldest paused one goes first (one Home
+ * Assistant forgot while paused would hold a slot for good), else the oldest */
 #define RUNNING_MAX 8
-#define TIMER_STALE_MS 10000
+#define TIMER_OWN_MS 3000
 static struct { char id[40], name[64]; unsigned total; int active; long long end, left; } running[RUNNING_MAX];  /* lock held */
 static int nrunning;                                            /* lock held; end: mono_ms (active), left: ms (paused) */
-static atomic_llong timers_stale_at = LLONG_MAX;                /* mono_ms the first active one is overdue */
+static atomic_llong timers_overdue_at = LLONG_MAX;                /* mono_ms the first active one is overdue */
+static char own_rung[RINGING_MAX][40];                          /* lock held: the last ones rung without Home Assistant */
+static unsigned own_rungs;
+static long long timers_saved;                                  /* lock held: state/timers waits for the clock (timers_load) */
+static atomic_int timers_wait;
 
 static void running_drop(int i)         /* lock held */
 {
@@ -3229,11 +3239,26 @@ static int running_find(const char *id) /* lock held: its index, or -1 */
     return -1;
 }
 
-static void running_stale_at(void)      /* lock held */
+static void timers_keep(void)           /* lock held: state/timers, "at" the moment it was written */
+{
+    char text[RUNNING_MAX * 720 + 64], name[64 * 6 + 3], id[40 * 6 + 3]; long long now = mono_ms();
+    size_t n = (size_t)snprintf(text, sizeof text, "{\"at\":%lld,\"timers\":[", (long long)time(NULL));
+    for (int i = 0; i < nrunning; i++) {
+        json_esc(id, sizeof id, running[i].id); json_esc(name, sizeof name, running[i].name);
+        n += (size_t)snprintf(text + n, sizeof text - n, "%s{\"id\":%s,\"name\":%s,\"total\":%u,\"active\":%s,\"left\":%lld}", i ? "," : "",
+                              id, name, running[i].total, running[i].active ? "true" : "false",
+                              running[i].active ? running[i].end - now : running[i].left);
+    }
+    snprintf(text + n, sizeof text - n, "]}\n");
+    if (write_state("timers", text)) fprintf(stderr, "timers: not saved, gone with the next restart: %s\n", strerror(errno));
+}
+
+static void running_changed(void)       /* lock held: when the first is overdue, and all of them on the flash */
 {
     long long at = LLONG_MAX;
-    for (int i = 0; i < nrunning; i++) if (running[i].active && running[i].end + TIMER_STALE_MS < at) at = running[i].end + TIMER_STALE_MS;
-    atomic_store(&timers_stale_at, at);
+    for (int i = 0; i < nrunning; i++) if (running[i].active && running[i].end + TIMER_OWN_MS < at) at = running[i].end + TIMER_OWN_MS;
+    atomic_store(&timers_overdue_at, at);
+    if (!timers_saved) timers_keep();
 }
 
 void core_timer_running(const char *id, const char *name, unsigned total, unsigned left, int active)
@@ -3251,7 +3276,7 @@ void core_timer_running(const char *id, const char *name, unsigned total, unsign
     snprintf(running[i].name, sizeof running[i].name, "%s", name);
     running[i].total = total; running[i].active = active;
     running[i].left = left * 1000LL; running[i].end = mono_ms() + running[i].left;
-    running_stale_at();
+    running_changed();
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
 }
@@ -3289,18 +3314,6 @@ int core_timer_next(char *name, size_t cap, unsigned *total, long long *left_ms)
     return 1;
 }
 
-static void timers_prune(void)          /* lock held */
-{
-    int gone = 0; long long now = mono_ms();
-    for (int i = 0; i < nrunning; ) if (running[i].active && running[i].end + TIMER_STALE_MS <= now) {
-        log_private("timer: %s never finished, forgotten", running[i].name[0] ? running[i].name : running[i].id);
-        running_drop(i); gone = 1;
-    } else i++;
-    running_stale_at();
-    if (gone) screen_timers_changed();
-    if (gone && connected && proto->timers_changed) proto->timers_changed();
-}
-
 static void alarm_set(int on)          /* lock held */
 {
     if (atomic_exchange(&alarm_on, on) == on) return;
@@ -3314,115 +3327,231 @@ static void alarm_set(int on)          /* lock held */
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
 }
 
-void core_timer_finished(const char *id, const char *name, unsigned total)
+/* lock held: the volume an alarm brings along, the loudest of those that ring; 0 none */
+static int ring_volume(void)
 {
-    int i = running_find(id);
-    if (i >= 0) { running_drop(i); running_stale_at(); }
-    i = 0;
+    int v = 0;
+    for (int i = 0; i < nringing; i++) if (ringing[i].volume > v) v = ringing[i].volume;
+    return v;
+}
+
+static void alarm_ring(const char *id, const char *name, int alarm, int volume)      /* lock held */
+{
+    int i = 0;
     while (i < nringing && strcmp(ringing[i].id, id)) i++;
     if (i == RINGING_MAX) { memmove(ringing, ringing + 1, sizeof ringing[0] * --i); nringing = i; }    /* the oldest goes */
     if (i == nringing) nringing++;
     snprintf(ringing[i].id, sizeof ringing[i].id, "%s", id);
-    timer_label(ringing[i].name, sizeof ringing[i].name, name, total);   /* never blank while it rings */
+    snprintf(ringing[i].name, sizeof ringing[i].name, "%s", name);
+    ringing[i].alarm = alarm; ringing[i].volume = volume;
     atomic_store(&alarm_until, timer_ring_s ? mono_ms() + timer_ring_s * 1000LL : LLONG_MAX);
     log_private("alarm: %s rings (%d ringing)", ringing[i].name, nringing);       /* (a timer's name, as it was said) */
+    mix_apply();
     alarm_set(1);
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
+}
+
+void core_timer_finished(const char *id, const char *name, unsigned total)
+{
+    char label[64]; int i = running_find(id);
+    if (i >= 0) { running_drop(i); running_changed(); }
+    for (i = 0; i < RINGING_MAX; i++) if (id[0] && !strcmp(own_rung[i], id)) { own_rung[i][0] = 0; return; }    /* rung here already */
+    timer_label(label, sizeof label, name, total);      /* never blank while it rings */
+    alarm_ring(id, label, 0, 0);
+}
+
+static void timers_overdue(void)        /* lock held: Home Assistant did not say they finished */
+{
+    long long now = mono_ms();
+    for (int i = 0; i < nrunning; ) {
+        if (!running[i].active || running[i].end + TIMER_OWN_MS > now) { i++; continue; }
+        char id[40], label[64];
+        memcpy(id, running[i].id, sizeof id); timer_label(label, sizeof label, running[i].name, running[i].total);
+        running_drop(i);
+        fprintf(stderr, "timer: Home Assistant did not finish it, rung here\n");
+        alarm_ring(id, label, 0, 0);
+        memcpy(own_rung[own_rungs++ % RINGING_MAX], id, sizeof id);
+    }
+    running_changed();
 }
 
 void core_timer_cancelled(const char *id)
 {
     int r = running_find(id);
     if (r >= 0) {
-        running_drop(r); running_stale_at();
+        running_drop(r); running_changed();
         screen_timers_changed();
         if (connected && proto->timers_changed) proto->timers_changed();
     }
     for (int i = 0; i < nringing; i++) if (!strcmp(ringing[i].id, id)) {
         memmove(ringing + i, ringing + i + 1, sizeof ringing[0] * (size_t)(nringing - i - 1));
         if (!--nringing) alarm_set(0);
+        mix_apply();
         screen_timers_changed();
         if (connected && proto->timers_changed) proto->timers_changed();
         return;
     }
 }
 
+/* What became of the last alarms, for whoever asks later (core_alarms_json): Home Assistant may have been away */
+#define PAST_MAX 8
+static struct { char id[ALARM_ID_MAX], end[40]; long long at; } past[PAST_MAX];     /* lock held: the newest last */
+static int npast;
+
+static void alarm_past(const char *id, const char *end)
+{
+    if (npast == PAST_MAX) memmove(past, past + 1, sizeof past[0] * (size_t)--npast);
+    snprintf(past[npast].id, sizeof past[0].id, "%s", id); snprintf(past[npast].end, sizeof past[0].end, "%s", end);
+    past[npast++].at = time(NULL);
+}
+
 void core_alarm_stop(const char *why)
 {
     if (!atomic_load(&alarm_on)) return;
     fprintf(stderr, "alarm: off (%s)\n", why);
+    for (int i = 0; i < nringing; i++) if (ringing[i].alarm) alarm_past(ringing[i].id, why);
     nringing = 0;
     alarm_set(0);
+    mix_apply();
     screen_timers_changed();
     if (connected && proto->timers_changed) proto->timers_changed();
 }
 
-/* Alarms (PLAN.md "offline alarm clock"): times of day that ring here whether Home Assistant is there or not.  Home
- * Assistant has timers only, kept in memory, and whatever keeps alarms there (an automation, an integration) is gone
- * with it at the one moment that counts.  So Home Assistant hands the Echo the times ahead (the action "alarms": Unix
- * seconds, the whole list each time), they are kept in state/alarms across a restart, and each rings by the Echo's own
- * clock as a finished timer does: the same sound, ring time, lights, entities and ways to stop it.  The wall clock, not
- * the monotonic one the timers use: an alarm is a time of day, and Home Assistant's time moves the clock under it
- * (clock.c).  One whose time passed more than ALARM_LATE_S ago (the Echo was off, the clock was set forward) is
- * dropped: an alarm for 7 that rings at 9 is worse than none.  After a power cut an Echo without a clock battery starts
- * at 1970: nothing is due or dropped until Home Assistant or an NTP server ("internet_time", sntp.c) has set the clock */
-#define ALARMS_MAX 16
-#define ALARM_LATE_S 600
-static long long alarms[ALARMS_MAX];                            /* lock held: Unix seconds */
-static int nalarms;                                             /* lock held */
-static atomic_llong alarm_next = LLONG_MAX;                     /* the first of them: the earcon thread looks without the lock */
+/* Alarms (PLAN.md "offline alarm clock", alarmclock.c): the Echo keeps its own, repeats and all (state/alarms), and rings
+ * them by its own clock as a finished timer rings: the same sound, ring time, lights, entities and ways to stop it.
+ * Home Assistant only changes and reads them (the actions alarm_set, alarm_remove, alarm_snooze and alarms), so nothing
+ * has to be there when one rings.  The wall clock, not the monotonic one the timers use: an alarm is a time of day.
+ * After a power cut an Echo without a clock battery starts at 1970: nothing is due until Home Assistant or an NTP
+ * server ("internet_time", sntp.c) has set the clock */
+static struct alarmbook alarms;                                 /* lock held */
+static atomic_llong alarm_next_at = LLONG_MAX;                  /* the first of them: the earcon thread looks without the lock */
+#define ALARMS_TEXT (ALARM_MAX * 840 + 8)                       /* every character of every id and label escaped */
 
-static void alarms_keep(int save)       /* lock held: the first one for the earcon thread, and all of them on the flash */
+static int alarms_keep(void)            /* lock held: after every change.  -1: not on the flash */
 {
-    char text[ALARMS_MAX * 21 + 2]; size_t n = 0; long long next = LLONG_MAX;
-    for (int i = 0; i < nalarms; i++) {
-        if (alarms[i] < next) next = alarms[i];
-        n += (size_t)snprintf(text + n, sizeof text - n, "%lld ", alarms[i]);
-    }
-    atomic_store(&alarm_next, next);
-    text[n] = '\n'; text[n + 1] = 0;
-    if (save && write_state("alarms", text)) fprintf(stderr, "alarms: not saved, gone with the next restart: %s\n", strerror(errno));
+    static char text[ALARMS_TEXT];
+    long long at = alarm_wake(&alarms);
+    atomic_store(&alarm_next_at, at == ALARM_NEVER ? LLONG_MAX : at);
+    if (alarm_json(&alarms, time(NULL), text, sizeof text) >= 0 && !write_state("alarms", text)) return 0;
+    fprintf(stderr, "alarms: not saved, gone with the next restart: %s\n", strerror(errno));
+    return -1;
 }
 
-static int alarms_take(const char *list, int save)      /* lock held */
+int core_alarm_put(const char *id, const char *at, const char *days, const char *label, int volume, int on, char *err, size_t cap)
 {
-    long long now = time(NULL);
-    nalarms = 0;
-    for (const char *p = list; *p && nalarms < ALARMS_MAX; ) {
-        char *end; long long at = strtoll(p, &end, 10);
-        if (end == p) { p++; continue; }                /* whatever stands between the numbers */
-        if (at > now - ALARM_LATE_S) alarms[nalarms++] = at;
-        p = end;
-    }
-    alarms_keep(save);
-    return nalarms;
+    if (alarm_put(&alarms, id, at, days, label, volume, on, time(NULL), err, cap)) return -1;
+    if (alarms_keep()) { snprintf(err, cap, "the Echo could not save it"); return -1; }
+    return 0;
 }
 
-int core_alarms_set(const char *list) { return alarms_take(list, 1); }
+int core_alarm_remove(const char *id)
+{
+    int had = alarm_remove(&alarms, id);
+    if (had) alarms_keep();
+    for (int i = 0; i < nringing; i++) had |= !strcmp(ringing[i].id, id);
+    had |= running_find(id) >= 0;
+    core_timer_cancelled(id);                   /* a timer Home Assistant forgot, and whatever rings by that id */
+    return had;
+}
+
+int core_alarm_snooze(const char *id, int minutes)
+{
+    int n = 0; long long until = time(NULL) + minutes * 60LL;
+    if (minutes < 1 || minutes > 720) return 0;
+    if (id[0]) n = alarm_snooze(&alarms, id, until);
+    else for (int i = 0; i < nringing; i++) if (ringing[i].alarm) n += alarm_snooze(&alarms, ringing[i].id, until);
+    if (!n) return 0;
+    alarms_keep();
+    if (!id[0]) { core_alarm_stop("snoozed"); return n; }
+    for (int i = 0; i < nringing; i++) if (!strcmp(ringing[i].id, id)) { alarm_past(id, "snoozed"); break; }
+    core_timer_cancelled(id);
+    return n;
+}
+
+int core_alarms_json(char *out, size_t cap)
+{
+    size_t n = 0; int w; char id[40 * 6 + 3], name[64 * 6 + 3]; long long now = mono_ms();
+#define PUT(...) do { w = snprintf(out + n, cap - n, __VA_ARGS__); if (w < 0 || (size_t)w >= cap - n) return -1; n += (size_t)w; } while (0)
+    PUT("{\"now\":%lld,\"clock\":%s,\"alarms\":", (long long)time(NULL), clock_synced() ? "true" : "false");
+    if ((w = alarm_json(&alarms, time(NULL), out + n, cap - n)) < 0) return -1;
+    n += (size_t)w;
+    PUT(",\"timers\":[");
+    for (int i = 0; i < nrunning; i++) {
+        json_esc(id, sizeof id, running[i].id); json_esc(name, sizeof name, running[i].name);
+        PUT("%s{\"id\":%s,\"name\":%s,\"total\":%u,\"active\":%s,\"left\":%lld}", i ? "," : "", id, name, running[i].total,
+            running[i].active ? "true" : "false", (running[i].active ? running[i].end - now : running[i].left) / 1000);
+    }
+    PUT("],\"ringing\":[");
+    for (int i = 0; i < nringing; i++) { json_esc(id, sizeof id, ringing[i].id); PUT("%s%s", i ? "," : "", id); }
+    PUT("],\"past\":[");
+    for (int i = 0; i < npast; i++) {
+        json_esc(id, sizeof id, past[i].id); json_esc(name, sizeof name, past[i].end);
+        PUT("%s{\"id\":%s,\"at\":%lld,\"end\":%s}", i ? "," : "", id, past[i].at, name);
+    }
+    PUT("]}");
+#undef PUT
+    return (int)n;
+}
+
+static void alarms_due(void)            /* lock held: the ones whose time has come */
+{
+    int i, what; long long at;
+    while ((what = alarm_due(&alarms, time(NULL), &i, &at))) {
+        const struct alarm *a = &alarms.a[i]; char name[ALARM_LABEL_MAX];
+        if (what == 2) { fprintf(stderr, "alarms: one missed by %lld s, not rung\n", (long long)time(NULL) - at); alarm_past(a->id, "missed"); continue; }
+        if (a->label[0]) snprintf(name, sizeof name, "%s", a->label);
+        else snprintf(name, sizeof name, "%02d:%02d", a->hour, a->minute);      /* what "Ringing timers" calls it */
+        alarm_ring(a->id, name, 1, a->volume);
+    }
+    alarms_keep();
+}
+
+static size_t read_state(const char *file, char *out, size_t cap)
+{
+    char p[300]; FILE *f; size_t n = 0;
+    state_file(p, sizeof p, file);
+    if ((f = fopen(p, "r"))) { n = fread(out, 1, cap - 1, f); fclose(f); }
+    out[n] = 0;
+    return n;
+}
+
+/* lock held: the timers kept from before the restart.  They are counted on from when they were written, so a clock
+ * still behind that (1970, after a power cut) is waited for: again from the earcon thread */
+static void timers_load(void)
+{
+    static char text[RUNNING_MAX * 720 + 64]; struct json j = { 0 }; size_t n = read_state("timers", text, sizeof text);
+    atomic_store(&timers_wait, 0); timers_saved = 0;
+    if (!n || json_parse(&j, text, n)) { json_free(&j); return; }
+    long long at = json_int(&j, json_get(&j, 0, "at"), 0), gone = time(NULL) - at; int list = json_get(&j, 0, "timers");
+    if (json_first(&j, list) < 0) { json_free(&j); return; }
+    if (gone < 0) { timers_saved = at; atomic_store(&timers_wait, 1); json_free(&j); return; }
+    JSON_EACH(&j, list, k) {
+        char id[40], name[64]; int active = json_bool(&j, json_get(&j, k, "active"), 0); long long left = json_int(&j, json_get(&j, k, "left"), 0);
+        json_str(&j, json_get(&j, k, "id"), id, sizeof id); json_str(&j, json_get(&j, k, "name"), name, sizeof name);
+        if (active) left -= gone * 1000;
+        if (!id[0] || running_find(id) >= 0 || nrunning == RUNNING_MAX) continue;
+        if (left < -ALARM_LATE_S * 1000LL) { fprintf(stderr, "timers: one ended %lld s ago, not rung\n", -left / 1000); continue; }
+        int i = nrunning++;
+        memcpy(running[i].id, id, sizeof id); memcpy(running[i].name, name, sizeof name);
+        running[i].total = (unsigned)json_int(&j, json_get(&j, k, "total"), 0); running[i].active = active;
+        running[i].left = left; running[i].end = mono_ms() + left;
+    }
+    json_free(&j);
+    if (nrunning) fprintf(stderr, "timers: %d kept from before the restart\n", nrunning);
+    running_changed();
+    screen_timers_changed();
+    if (connected && proto->timers_changed) proto->timers_changed();
+}
 
 static void alarms_load(void)           /* lock held: what was kept before the restart */
 {
-    char p[300], text[ALARMS_MAX * 21 + 2] = ""; FILE *f;
-    state_file(p, sizeof p, "alarms");
-    if (!(f = fopen(p, "r"))) return;
-    if (fgets(text, sizeof text, f) && alarms_take(text, 0)) fprintf(stderr, "alarms: %d kept from before the restart\n", nalarms);
-    fclose(f);
-}
-
-static void alarms_due(void)            /* lock held: the ones whose time has come ring as finished timers */
-{
-    long long now = time(NULL); int n = 0;
-    for (int i = 0; i < nalarms; i++) {
-        if (alarms[i] > now) { alarms[n++] = alarms[i]; continue; }
-        time_t at = (time_t)alarms[i]; struct tm tm; char id[40], name[16] = "alarm";
-        if (now - alarms[i] > ALARM_LATE_S) { fprintf(stderr, "alarms: one missed by %lld s, not rung\n", now - alarms[i]); continue; }
-        snprintf(id, sizeof id, "alarm-%lld", alarms[i]);
-        if (localtime_r(&at, &tm)) strftime(name, sizeof name, "%H:%M", &tm);   /* what "Ringing timers" calls it */
-        core_timer_finished(id, name, 0);
-    }
-    nalarms = n;
-    alarms_keep(1);
+    static char text[ALARMS_TEXT]; size_t n = read_state("alarms", text, sizeof text);
+    if (n && alarm_parse(&alarms, text, n) < 0) fprintf(stderr, "alarms: state/alarms cannot be read, none kept\n");
+    if (alarms.n) fprintf(stderr, "alarms: %d kept from before the restart\n", alarms.n);
+    long long at = alarm_wake(&alarms);
+    atomic_store(&alarm_next_at, at == ALARM_NEVER ? LLONG_MAX : at);
+    timers_load();
 }
 
 /* What core_transcript compares: lower case, without spaces, punctuation and hyphens ("drop-in"), and the letters of
@@ -3785,10 +3914,13 @@ static void *earcon_thread(void *arg)
         beep[i] = (short)(BEEP_PEAK * env * sin(2 * M_PI * f * i / RATE));
     }
     for (;;) {
-        if (mono_ms() > atomic_load(&timers_stale_at)) {               /* a timer Home Assistant forgot; first: a Drop In's ring continues */
-            pthread_mutex_lock(&core_lock); timers_prune(); pthread_mutex_unlock(&core_lock);
+        if (mono_ms() > atomic_load(&timers_overdue_at)) {               /* one Home Assistant did not finish; first: a Drop In's ring continues */
+            pthread_mutex_lock(&core_lock); timers_overdue(); pthread_mutex_unlock(&core_lock);
         }
-        if (time(NULL) >= atomic_load(&alarm_next)) {                  /* an alarm's time has come */
+        if (atomic_load(&timers_wait)) {                               /* kept timers, until the clock is set */
+            pthread_mutex_lock(&core_lock); if (timers_saved && time(NULL) >= timers_saved) timers_load(); pthread_mutex_unlock(&core_lock);
+        }
+        if (time(NULL) >= atomic_load(&alarm_next_at)) {                  /* an alarm's time has come */
             pthread_mutex_lock(&core_lock); alarms_due(); pthread_mutex_unlock(&core_lock);
         }
         /* Amazon's own sounds where the image has them; the generated blip stands in for the wake and touch sounds otherwise */
@@ -4083,13 +4215,18 @@ static int stream_owns_volume(void) { return !vol_split && !vol_even; }
 /* lock held: what a kind (VOL_*) plays at now, its own volume or the music's moved by its offset */
 static int kind_volume(int k) { return kinds[k].linked ? clamp100(core_volume() + kinds[k].offset) : kinds[k].level; }
 
-/* lock held: what everything is turned down from: the volume, or the loudest kind */
+/* lock held: the volume an alarm that rings brings along, 0 none.  None either where the mixer's volume is the volume:
+ * raised for the ring, it would stay */
+static int alarm_volume(void) { return stream_owns_volume() ? 0 : ring_volume(); }
+
+/* lock held: what everything is turned down from: the volume, the loudest kind, or an alarm that rings */
 static int loudest(void)
 {
     int v = core_volume();
     if (vol_split)
         for (int k = 0; k < VOL_KINDS; k++)   /* a call's volume only while one is on: no hidden loud one moves the rest */
             if ((k != VOL_CALLS || atomic_load(&in_call)) && kind_volume(k) > v) v = kind_volume(k);
+    if (alarm_volume() > v) v = alarm_volume();
     return v;
 }
 
@@ -4129,7 +4266,7 @@ static void mix_apply(void)                  /* lock held: the mixer's volumes a
     audio_music_gain(mix_gain(core_volume()));
     audio_tts_gain(mix_gain(tts_media ? core_volume() : kind_now(VOL_ASSISTANT)));
     atomic_store(&sounds_q16, (int)lroundf(mix_gain(kind_now(VOL_SOUNDS)) * 65536));
-    atomic_store(&timers_q16, (int)lroundf(mix_gain(kind_now(VOL_TIMERS)) * 65536));
+    atomic_store(&timers_q16, (int)lroundf(mix_gain(alarm_volume() ? alarm_volume() : kind_now(VOL_TIMERS)) * 65536));
     audio_call_gain(mix_gain(kind_now(VOL_CALLS)));
     hfp_call_volume(kind_now(VOL_CALLS));          /* a phone's call: its speaker gain follows (only stored here) */
 }

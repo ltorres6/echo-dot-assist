@@ -267,8 +267,8 @@ size_t core_tts_queued(void);                               /* bytes not yet pla
 void   core_timer_finished(const char *id, const char *name, unsigned total);
 void   core_timer_cancelled(const char *id);
 /* Running timers (lock held): Home Assistant's started and updated events (a pause, a resume, time added) with the
- * seconds left, so the Echo can say which ends next; finished and cancelled ones go, and so does one Home Assistant
- * never finished (it restarted and forgot it) a while after its end.  core_timer_next: 1 and the one that ends first
+ * seconds left, so the Echo can say which ends next; finished and cancelled ones go, and one Home Assistant
+ * does not finish (it restarted and forgot it) rings here by itself.  core_timer_next: 1 and the one that ends first
  * among those not paused (left_ms: until it ends; total: the length it was set for, without time added; name: "" for
  * "a timer for 5 minutes"); 0 when none runs */
 void   core_timer_running(const char *id, const char *name, unsigned total, unsigned left, int active);
@@ -278,10 +278,14 @@ int    core_timer_next(char *name, size_t cap, unsigned *total, long long *left_
  * or what is left (paused).  The count */
 struct core_timer { char name[64]; unsigned total; int active; long long end_ms, left_ms; };
 int    core_timers_running(struct core_timer *t, int max);
-/* Alarms (lock held): times of day, as Unix seconds with anything between them, that ring here as a finished timer
- * does, by the Echo's own clock and without Home Assistant; the whole list each time ("": none), kept across a
- * restart.  Returns how many are kept: ALARMS_MAX at most, none more than ten minutes past */
-int    core_alarms_set(const char *list);
+/* The Echo's own alarms (lock held; alarmclock.h), kept across a restart and rung without Home Assistant as a finished
+ * timer rings.  put: adds or replaces ID, 0 or -1 with the reason.  remove: an alarm, or a timer that Home Assistant
+ * forgot, ringing or not; 1 if there was one.  snooze: again in MINUTES, ID or ("") every alarm that rings now; how
+ * many.  json: {"now","clock" (set),"alarms","timers","ringing","past"}, its length, -1 if it did not fit */
+int    core_alarm_put(const char *id, const char *at, const char *days, const char *label, int volume, int on, char *err, size_t cap);
+int    core_alarm_remove(const char *id);
+int    core_alarm_snooze(const char *id, int minutes);
+int    core_alarms_json(char *out, size_t cap);
 void   core_alarm_stop(const char *why);                    /* every ringing timer; why: for the log */
 /* Lock held.  A "stop" another Echo heard ends the ring here (ringstop.c): as stop_word would, a run this Echo's own wake
  * word opened over the ring is dropped (listening) or starts none (its round still runs) */

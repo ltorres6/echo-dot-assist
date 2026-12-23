@@ -25,8 +25,8 @@
  *                    say so until stopped or rung out, for automations; the button "Stop ringing" and the media
  *                    player's stop stop them.  "Next timer" (when the one that ends first ends), "Next timer name" and
  *                    "Next timer length" show a running one elsewhere (core_timer_next): Assist timers are no entities
- *   alarms           the action "alarms" (esphome.<node>_alarms, at: Unix seconds) hands over the times of day this
- *                    Echo then rings by its own clock, without Home Assistant (core_alarms_set)
+ *   alarms           the Echo's own, rung by its own clock: the actions alarm_set, alarm_remove, alarm_snooze and
+ *                    alarms, which answers with all of them (core_alarms_json)
  *   do not disturb   a switch; announcements are dropped while it is on
  *   arbitration      "Wake word arbitration with other Echos" switch and "Arbitration peers"; the action "arbitration_key" (Home
  *                    Assistant names it esphome.<node>_arbitration_key) through which other Echos hand over their
@@ -123,7 +123,7 @@
 enum {
     HELLO_REQ = 1, HELLO_RESP, CONNECT_REQ, CONNECT_RESP, DISCONNECT_REQ, DISCONNECT_RESP, PING_REQ, PING_RESP,
     DEVICE_INFO_REQ, DEVICE_INFO_RESP, LIST_ENTITIES_REQ, LIST_ENTITIES_DONE = 19, SUBSCRIBE_STATES = 20,
-    SUBSCRIBE_HA_ACTIONS = 34, HA_ACTION, GET_TIME_REQ = 36, GET_TIME_RESP, SUBSCRIBE_HA_STATES = 38, HA_STATE_SUB, HA_STATE, LIST_SERVICE = 41, EXECUTE_SERVICE,
+    SUBSCRIBE_HA_ACTIONS = 34, HA_ACTION, GET_TIME_REQ = 36, GET_TIME_RESP, SUBSCRIBE_HA_STATES = 38, HA_STATE_SUB, HA_STATE, LIST_SERVICE = 41, EXECUTE_SERVICE, EXECUTE_SERVICE_RESP = 131,
     LIST_BINARY_SENSOR = 12, LIST_SENSOR = 16, LIST_SWITCH = 17, LIST_TEXT_SENSOR = 18, SENSOR_STATE = 25, SWITCH_STATE = 26, BINARY_SENSOR_STATE = 21, TEXT_SENSOR_STATE = 27, SWITCH_COMMAND = 33, LIST_NUMBER = 49, NUMBER_STATE, NUMBER_COMMAND,
     LIST_SELECT = 52, SELECT_STATE, SELECT_COMMAND,
     LIST_MEDIA_PLAYER = 63, MEDIA_PLAYER_STATE, MEDIA_PLAYER_COMMAND,
@@ -184,8 +184,8 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
-       /* alarms rung by the Echo's own clock (the action "alarms") */
-       KEY_ALARMS };
+       /* alarms rung by the Echo's own clock (alarmclock.c) */
+       KEY_ALARM_SET, KEY_ALARM_REMOVE, KEY_ALARM_SNOOZE, KEY_ALARMS };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -997,6 +997,45 @@ static int plugin_command(unsigned type, const unsigned char *p, const unsigned 
     return 1;
 }
 
+/* The Echo's own alarms (main.c core_alarm_put): Home Assistant changes and reads them, the Echo rings them.  Each says
+ * whether it worked (supports_response), so a wrong time is an error in the automation and not a line in our log */
+enum { RESPONSE_ONLY = 2, RESPONSE_STATUS = 100, ACTION_ARGS = 6 };
+static void list_alarm_services(void)
+{
+    static const struct { unsigned key; const char *name; int response; struct { const char *name; int type; } arg[ACTION_ARGS]; const char *what; } svc[] = {
+        { KEY_ALARM_SET, "alarm_set", RESPONSE_STATUS,
+          { { "id", SVC_STRING }, { "time", SVC_STRING }, { "days", SVC_STRING }, { "label", SVC_STRING }, { "volume", SVC_INT }, { "enabled", SVC_BOOL } },
+          "Adds or changes an alarm this Echo keeps: time 07:00; days \"mon tue\", a date, or \"\" for the next one; volume 0 for the timers'" },
+        { KEY_ALARM_REMOVE, "alarm_remove", RESPONSE_STATUS, { { "id", SVC_STRING } }, "Removes an alarm of this Echo, or a timer Home Assistant forgot" },
+        { KEY_ALARM_SNOOZE, "alarm_snooze", RESPONSE_STATUS, { { "id", SVC_STRING }, { "minutes", SVC_INT } }, "Rings an alarm again in some minutes; id \"\" for the ones that ring now" },
+        { KEY_ALARMS, "alarms", RESPONSE_ONLY, { { NULL, 0 } }, "This Echo's alarms and timers, what rings, and what became of the last alarms" },
+    };
+    for (size_t k = 0; k < sizeof svc / sizeof svc[0]; k++) {
+        PB(b, 512); pb_str(&b, 1, svc[k].name); pb_fixed32(&b, 2, svc[k].key);
+        for (int i = 0; i < ACTION_ARGS && svc[k].arg[i].name; i++) {
+            PB(a, 48); pb_str(&a, 1, svc[k].arg[i].name); pb_uint(&a, 2, (unsigned)svc[k].arg[i].type); pb_msg(&b, 3, &a);
+        }
+        pb_uint(&b, 4, (unsigned)svc[k].response); pb_str(&b, 5, svc[k].what); send_msg(LIST_SERVICE, &b);
+    }
+}
+
+/* lock held.  Alarms outlast the link and a restart, so where the Echo has a key only its holder changes them */
+static void alarm_action(unsigned key, int allowed, unsigned call, char (*args)[256], const int *ints)
+{
+    static char json[7800]; char err[100] = ""; int n = 0;
+    if (!allowed) snprintf(err, sizeof err, "refused: not over the connection with the encryption key");
+    else if (key == KEY_ALARM_SET) core_alarm_put(args[0], args[1], args[2], args[3], ints[4], ints[5], err, sizeof err);
+    else if (key == KEY_ALARM_REMOVE) { if (!core_alarm_remove(args[0])) snprintf(err, sizeof err, "no alarm with that id"); }
+    else if (key == KEY_ALARM_SNOOZE) {
+        if (!core_alarm_snooze(args[0], ints[1])) snprintf(err, sizeof err, "%s", args[0][0] ? "no alarm with that id, or not 1 to 720 minutes" : "no alarm rings, or not 1 to 720 minutes");
+    } else if ((n = core_alarms_json(json, sizeof json)) < 0) { n = 0; snprintf(err, sizeof err, "too many to list"); }
+    if (err[0]) fprintf(stderr, "alarms: %s\n", err);
+    if (!call) return;                          /* nobody waits for the answer */
+    PB(b, 8000); pb_uint(&b, 1, call); pb_uint(&b, 2, !err[0]); pb_str(&b, 3, err);
+    if (n) pb_bytes(&b, 4, json, (size_t)n);
+    send_msg(EXECUTE_SERVICE_RESP, &b);
+}
+
 static void send_setting_entities(void)
 {
     static const char *const eq_ids[] = { "equalizer_bass", "equalizer_mid", "equalizer_treble" };
@@ -1144,11 +1183,7 @@ static void send_setting_entities(void)
      * player plays, so an automation had to start the music again */
     { PB(b, 128); pb_str(&b, 1, "stop_ringing"); pb_fixed32(&b, 2, KEY_TIMER_STOP); pb_str(&b, 3, "Stop ringing");
       pb_str(&b, 5, "mdi:timer-off-outline"); send_msg(LIST_BUTTON, &b); }
-    /* Alarms (main.c core_alarms_set): esphome.<node>_alarms hands over the times ahead, which then ring here by the
-     * Echo's own clock, with Home Assistant or without */
-    { PB(b, 256); PB(a, 48); pb_str(&b, 1, "alarms"); pb_fixed32(&b, 2, KEY_ALARMS);
-      pb_str(&a, 1, "at"); pb_uint(&a, 2, SVC_STRING); pb_msg(&b, 3, &a);
-      pb_str(&b, 5, "The alarms this Echo rings by itself: every time ahead as Unix seconds (\"1795700000 1795786400\"), \"\" for none"); send_msg(LIST_SERVICE, &b); }
+    list_alarm_services();
     /* Drop In (dropin.c): "Drop In with" first, so a trigger on "Drop In" finds it set */
     if (listed(KEY_DROPIN_SERVICE)) {
         { PB(b, 256); PB(a, 48); pb_str(&b, 1, "drop_in"); pb_fixed32(&b, 2, KEY_DROPIN_SERVICE);
@@ -2383,14 +2418,16 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         arb_ha_state(ent, st);
     } break;
     case EXECUTE_SERVICE: {
-        unsigned key = 0; int argn = 0, nc = 0, na = 0, ints[4] = { 0, 0, 0, 0 }, isstr[4] = { 0, 0, 0, 0 }; char args[4][256] = { "", "", "", "" }, colors[RING_LEDS_MAX][16];
+        unsigned key = 0, call = 0; int argn = 0, nc = 0, na = 0, ints[ACTION_ARGS] = { 0 }, isstr[ACTION_ARGS] = { 0 }; char args[ACTION_ARGS][256] = { "" }, colors[RING_LEDS_MAX][16];
         struct pbf g; char *lines = NULL; size_t nl = 0;        /* a string array whole, one per line (the live ring's frames) */
         while (pb_next(&p, end, &f)) {
             if (f.field == 1) key = (unsigned)f.v;
-            else if (f.field == 2 && f.data && argn < 4) {
+            else if (f.field == 3) call = (unsigned)f.v;
+            else if (f.field == 2 && f.data && argn < ACTION_ARGS) {
                 const unsigned char *q = f.data;
                 while (pb_next(&q, f.data + f.len, &g)) {
                     if (g.field == 4 && g.data) { pbf_str(&g, args[argn], sizeof args[argn]); isstr[argn] = 1; }
+                    else if (g.field == 1 && !g.data) ints[argn] = g.v != 0;                              /* bool */
                     else if (g.field == 2 && !g.data) ints[argn] = (int)(int32_t)g.v;                     /* legacy int32 */
                     else if (g.field == 5 && !g.data) ints[argn] = (int)((uint32_t)g.v >> 1 ^ -(int32_t)(g.v & 1));   /* sint32 */
                     else if (g.field == 9 && g.data) {                                                   /* string array */
@@ -2441,12 +2478,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             else if (dropin_call(args[0], e, sizeof e)) { char e2[200]; log_private("drop in: %s: %-s", args[0], log_unnamed(e2, sizeof e2, e, args[0])); }   /* (whom, as a person named it: kept out; the reason kept) */
             break;
         }
-        /* Alarms outlast the link and a restart, so where the Echo has a key only its holder sets them */
-        if (key == KEY_ALARMS) {
-            if (c < 0 || (have_key && !clients[c].keyed)) fprintf(stderr, "alarms: refused, the action did not come over the keyed connection\n");
-            else fprintf(stderr, "alarms: %d kept\n", core_alarms_set(args[0]));
-            break;
-        }
+        if (key >= KEY_ALARM_SET && key <= KEY_ALARMS) { alarm_action(key, c >= 0 && (!have_key || clients[c].keyed), call, args, ints); break; }
         /* the network key only from Home Assistant itself: a client holding the device key (without one, anyone on the
          * network could connect and hand this Echo a network) */
         if (key != KEY_ARB_SERVICE || !arb_running()) break;

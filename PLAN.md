@@ -3369,13 +3369,11 @@ Run in this order. Each step says what it proves.
 - [ ] Other stock features without a Home Assistant counterpart yet (survey 2026-10-01): reminders (HA has timers
       only).
       Not worth mapping: Matter (`ace_chip_service`), Sidewalk/BLE mesh, calling outside the house (`commsd`), stereo pairs.
-- [x] Offline alarm clock (2026-11-25): the action `alarms` hands the Echo the times ahead (Unix seconds, the whole
-      list each time, 16 at most), kept in `state/alarms`, rung by the wall clock from the earcon thread as a finished
-      timer (`core_timer_finished`, id `alarm-<time>`, named "HH:MM"), so the sound, ring time, lights, entities and
-      stops are the timers'. More than 10 min past: dropped, logged. Setting by voice, repeats and snooze are left to
-      Home Assistant's side. Tested on the PC build only (`tests/fake_ha_esphome_timers.py`: kept, rung at its second,
-      stopped by the button, rung after a restart with no client connected); not run on an Echo yet.
-      After a power cut the clock starts at 1970, so none rings until Home Assistant or `internet_time` has set it.
+- [x] Offline alarm clock (2026-11-25, the Echo's own since 2026-12-22): the Echo keeps its alarms, repeats and all
+  (alarmclock.c, state/alarms), and rings them as finished timers by its own clock; Home Assistant sets, removes, snoozes
+  and lists them (the actions alarm_set, alarm_remove, alarm_snooze, alarms). Timers are kept too (state/timers) and rung
+  here when Home Assistant does not finish them. Checked on the PC only: tests/unit/alarmclock_test.c,
+  tests/fake_ha_esphome_timers.py. Open: a ring cut off by a restart of the Echo does not start again.
 - [~] Calls with Amazon's call microphone (2026-11-13, Echo Dot 3): a user's calls from a Dot 3 sounded dull and full of
       the room next to a phone's, and worse than stock's Drop In had. micAsr is the ASR path (no NR, no AGC) under our
       +20..+30 dB gain.  AFE.cfg (`/system/vendor/etc/audio-algorithms/`) has a "Voice" path beside "ASR": VOIP
