@@ -519,12 +519,29 @@ async def part_even(url, full):
         mp_state = [x for x in echo.states if hasattr(x, "volume")]
         check(mp_state and abs(mp_state[-1].volume - 0.55) < 0.01 and echo.prop("MainVolume") == 50 and near(gain("music"), want(55)),
               f"restarted: 55 from volume.music, not MainVolume's 50 ({mp_state[-1].volume if mp_state else None}, {gain('music'):.3f})")
+        # an alarm with a volume of its own (alarmclock.c): the mixer up for it, the music as loud as before, then back
+        _, acts = await c.list_entities_services(); acts = {a.name: a for a in acts}
+        async def alarm_at_80():
+            await c.execute_service(acts["alarm_set"], dict(id="a", time="05:00", days="mon", label="", volume=80, enabled=True), return_response=False)
+            await c.execute_service(acts["alarm_snooze"], dict(id="a", minutes=1), return_response=False)
+            return await until(lambda: echo.text().count("alarm: 05:00 rings") == rung + 1, 65)
+        rung = 0
+        ok = await alarm_at_80() and await until(lambda: echo.prop("MainVolume") == at(80))
+        check(ok and near(gain("music"), 10 ** ((even(55) - pts[at(80)]) / 20)) and echo.music_file() == "55",
+              f"an alarm at 80 rings: the mixer at {echo.prop('MainVolume')}, the music still at 55's loudness ({gain('music'):.3f})")
+        await c.execute_service(acts["alarm_remove"], dict(id="a"), return_response=False)
+        await until(lambda: echo.prop("MainVolume") == 50 and near(gain("music"), want(55)))
+        check(echo.prop("MainVolume") == 50 and near(gain("music"), want(55)) and echo.music_file() == "55", f"  over: back at 55 ({echo.prop('MainVolume')})")
         b = echo.page()
         b.set(even_volume="off")
         await until(lambda: echo.prop("MainVolume") == 55 and gain("music") == 1.0)
         check(echo.prop("MainVolume") == 55 and echo.prop("TTSVolume") == 55 and gain("music") == 1.0 and echo.music_file() is None
               and echo.config().get("even_volume") == "off",
               f"off from the page: the mixer at the volume, as stock, volume.music gone ({echo.prop('MainVolume')}, {echo.music_file()})")
+        rung = 1
+        ok = await alarm_at_80()
+        check(ok and echo.prop("MainVolume") == 55 and gain("music") == 1.0, f"  there the mixer is the volume: an alarm at 80 leaves it alone ({echo.prop('MainVolume')})")
+        await c.execute_service(acts["alarm_remove"], dict(id="a"), return_response=False)
         await c.disconnect()
     finally:
         echo.stop()

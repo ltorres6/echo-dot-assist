@@ -3,7 +3,7 @@
 timers ringing and what stops them, a new run after an error, the timer that runs next, encryption provisioned by Home Assistant (key, mDNS,
 refusals, clearing), the Sendspin pairing token over the keyed link only, the time and zone over the keyed link, noise reduction, LED brightness, the light sensor and the
 Echo Show's screen brightness (HASSMIC_FAKE_BACKLIGHT: a model with one)."""
-import asyncio, base64, os, re, signal, subprocess, tempfile, time
+import json, asyncio, base64, os, re, signal, subprocess, tempfile, time
 from datetime import datetime
 from aioesphomeapi import NumberInfo, NumberState, SwitchInfo, SwitchState, TextSensorInfo, TextSensorState, BinarySensorInfo, BinarySensorState, SensorInfo, SensorState
 from aioesphomeapi import APIClient, MediaPlayerCommand, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm, ZERO_NOISE_PSK
@@ -17,7 +17,7 @@ PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 17101, 17102, 17103, 17104, 17105
 
 async def main(e):
     proc, state, env, play, mdns, page, conf = e.proc, e.state, e.env, e.play, e.mdns, e.page, e.conf
-    echo_log = e.log                    # (an "except ... as e" below unbinds e)
+    echo, echo_log = e, e.log           # (an "except ... as e" below unbinds e)
     ha = await home_assistant(e)
     va = ha.va; started, stopped, mic = va.started, va.stopped, va.mic
     handle_start, handle_stop, handle_audio, handle_finished = va.handle_start, va.handle_stop, va.handle_audio, va.handle_finished
@@ -151,6 +151,43 @@ async def main(e):
     check(ringing() == (False, "") and time.monotonic() - t0 < 3, f"rings out after the ring time: {time.monotonic() - t0:.1f} s")
     page.set(timer_ring=60)
 
+    # Alarms: the Echo keeps its own (state/alarms) and rings them by its own clock as a finished timer rings; Home
+    # Assistant sets, removes, snoozes and lists them with actions that answer
+    _, services = await cli.list_entities_services()
+    acts = {v.name: v for v in services}
+    check({n: (int(acts[n].supports_response), [(a.name, int(a.type)) for a in acts[n].args]) for n in acts if n.startswith("alarm")} ==
+          {"alarm_set": (100, [("id", 3), ("time", 3), ("days", 3), ("label", 3), ("volume", 1), ("enabled", 0)]), "alarm_remove": (100, [("id", 3)]),
+           "alarm_snooze": (100, [("id", 3), ("minutes", 1)]), "alarms": (2, [])}, f"the alarm actions and what they take: {sorted(acts)}")
+    async def act(name, **data):
+        r = await cli.execute_service(acts[name], data, return_response=name == "alarms", timeout=5)
+        return (json.loads(r.response_data) if name == "alarms" else r.error_message) if r.success else f"refused: {r.error_message}"
+    set_alarm = lambda id, time, days="", label="", volume=0, enabled=True: act("alarm_set", id=id, time=time, days=days, label=label, volume=volume, enabled=enabled)
+    kept = lambda: {a["id"]: a for a in json.load(open(f"{state}/alarms"))}
+    check((await act("alarms"))["alarms"] == [], "none to begin with")
+    r = [await set_alarm("w", "06:30", "mon wed", "Wake up", 40), await set_alarm("o", "05:00", enabled=False), await set_alarm("x", "25:00")]
+    check(r[:2] == ["", ""] and "HH:MM" in r[2], f"two set, a time that is none refused with the reason: {r}")
+    said = await act("alarms"); rows = {a["id"]: a for a in said["alarms"]}
+    nxt = time.localtime(rows["w"]["next"])
+    check(set(rows) == {"w", "o"} == set(kept()) and (rows["w"]["days"], rows["w"]["label"], rows["w"]["volume"]) == ("mon wed", "Wake up", 40)
+          and (nxt.tm_hour, nxt.tm_min) == (6, 30) and nxt.tm_wday in (0, 2) and rows["w"]["next"] > said["now"] and rows["o"]["next"] == 0,
+          f"listed with when each rings next, and kept: {said}")
+    check(await act("alarm_remove", id="o") == "" and "no alarm" in await act("alarm_remove", id="o"), "removed once, then there is none")
+    check("no alarm rings" in await act("alarm_snooze", id="", minutes=9), "nothing to snooze")
+    # one that is due: its time moved to the past two seconds from now is what a clock reaching it looks like
+    check(await act("alarm_snooze", id="w", minutes=1) == "", "a snooze by its id")
+    await until(lambda: ringing() == (True, "Wake up"), 65)
+    check(ringing() == (True, "Wake up") and (await act("alarms"))["ringing"] == ["w"], f"it rings after its minute, by its label: {ringing()}")
+    check(await act("alarm_snooze", id="", minutes=9) == "", "what rings is snoozed")
+    await until(lambda: ringing() == (False, ""))
+    said = await act("alarms"); row = next(a for a in said["alarms"] if a["id"] == "w")
+    check(ringing() == (False, "") and 530 < row["next"] - said["now"] <= 540 and said["past"][-1]["end"] == "snoozed", f"silent, again in 9 minutes: {said}")
+    await act("alarm_remove", id="w")
+    full = [await set_alarm(f"{i:02d}-" + "i" * 36, "07:00", "mon tue wed thu fri sat sun", "L" * 63, 100) for i in range(17)]
+    said = await act("alarms")
+    check(full[:16] == [""] * 16 and "16 alarms at most" in full[16] and len(said["alarms"]) == 16, f"sixteen of the longest fit the answer, one more is refused: {full[16]}")
+    for a in said["alarms"]: await act("alarm_remove", id=a["id"])
+    check(kept() == {}, f"none left: {kept()}")
+
     # cleared first: still set from the run before, the wait returned at once and the error reached an idle Echo (CI)
     started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "nothing heard"})
@@ -196,13 +233,17 @@ async def main(e):
     await until(lambda: upcoming() is None and ringing() == (True, "2 min"))
     check(upcoming() is None and ringing() == (True, "2 min"), f"finished: it rings, none runs: {upcoming()}, {ringing()}")
     proc.send_signal(signal.SIGUSR2); await until(lambda: ringing() == (False, ""))     # the button stops it
-    # one Home Assistant never finishes (it restarted and forgot it) goes 10 s after its end
+    # one Home Assistant never finishes (it restarted and forgot it) rings here by itself, once
     cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_STARTED, "t22", "lost", 60, 1, True)
     await until(lambda: near(1, "lost", 60))
     check(near(1, "lost", 60), f"a timer about to end is next: {upcoming()}")
-    t0 = time.monotonic(); await until(lambda: upcoming() is None, 17)
-    check(upcoming() is None and 9 < time.monotonic() - t0 < 15 and ringing() == (False, ""),
-          f"never finished: forgotten 10 s after its end, without a ring: {upcoming()} after {time.monotonic() - t0:.1f} s")
+    t0 = time.monotonic(); await until(lambda: ringing() == (True, "lost"), 10)
+    check(upcoming() is None and ringing() == (True, "lost") and 2 < time.monotonic() - t0 < 7,
+          f"never finished: rung by the Echo 3 s after its end: {ringing()} after {time.monotonic() - t0:.1f} s")
+    proc.send_signal(signal.SIGUSR2); await until(lambda: ringing() == (False, ""))     # the button stops it
+    cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t22", "lost", 60, 0, False)
+    await sync(cli); await asyncio.sleep(0.5)
+    check(ringing() == (False, ""), f"Home Assistant's late word that it finished rings it no second time: {ringing()}")
     # a full table (8) makes room with a paused one, never with the one that ends first, though it is the oldest
     cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_STARTED, "t30", "soon", 300, 300, True)
     for i in range(7): cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_STARTED, f"t3{i + 1}", f"p{i}", 900, 900, False)
@@ -436,6 +477,24 @@ async def main(e):
     check(last3(sa.key, SwitchState) is False and conf().get("screen_brightness_auto") == "off", "switched off on the page: Home Assistant follows")
     ps = {x["name"]: x for x in page.state()["settings"]}
     check(all(k in ps for k in ("screen_brightness_auto", "screen_brightness", "screen_brightness_adjust")), "on the settings page")
+
+    # After a restart and without Home Assistant: the alarm and the timer kept before it ring, what passed long ago does not
+    proc.terminate(); proc.wait()
+    now = int(time.time()); day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t)); hm = lambda t: time.strftime("%H:%M", time.localtime(t))
+    row = lambda id, t, **more: {"id": id, "time": hm(t), "days": day(t), "label": id, "volume": 0, "on": True, "snooze": 0, "since": now - 86400, **more}
+    with open(f"{state}/alarms", "w") as f: json.dump([row("old", now - 7200), row("soon", now - 7200, on=False, snooze=now + 3), row("later", now + 7200)], f)
+    with open(f"{state}/timers", "w") as f:
+        json.dump({"at": now - 60, "timers": [{"id": "k1", "name": "pasta", "total": 65, "active": True, "left": 65000}, {"id": "k2", "name": "gone", "total": 5, "active": True, "left": -900000},
+                                              {"id": "k3", "name": "held", "total": 90, "active": False, "left": 30000}]}, f)
+    before = len(echo_log())
+    echo.proc = subprocess.Popen(proc.args, env=env, stderr=open(echo.logpath, "a"))
+    since = lambda: echo_log()[before:]
+    left = lambda: [t["id"] for t in json.load(open(f"{state}/timers"))["timers"]]
+    await until(lambda: "(2 ringing)" in since() and kept()["old"]["on"] is False and left() == ["k3"], 15)
+    check("alarms: 3 kept from before the restart" in since() and "timers: 2 kept from before the restart" in since() and "(2 ringing)" in since(),
+          f"after a restart, with no Home Assistant: the alarm and the timer ring: {since()[-600:]!r}")
+    check("missed by" in since() and kept()["old"]["on"] is False and kept()["later"]["on"] and not kept()["soon"]["snooze"] and left() == ["k3"],
+          f"two hours late is missed, the later one and the paused timer stay: {kept()}, {left()}")
 
 TZDATA = tempfile.mktemp(suffix=".tzdata"); build_tzdata(TZDATA)          # bionic's, from Python's tzdata
 try: run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_BACKLIGHT": "1", "HASSMIC_TZDATA": TZDATA, "HASSMIC_FAKE_DENOISE_US": "1800"}, log=True)

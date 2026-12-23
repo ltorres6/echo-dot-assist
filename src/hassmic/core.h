@@ -108,6 +108,7 @@ extern int core_duplex;
 
 /* lock held */
 enum state core_state(void);
+int core_run_open(void);                        /* a run is open: past IDLE, or the mic streams to one (-w remote's wake word run) */
 void core_set_state(enum state s);
 void core_link(int connected, int ready);       /* client connection / server wants pipelines.  (0,0) ends a running pipeline */
 void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */
@@ -140,6 +141,7 @@ int  core_sound_on(int s, int set);              /* sounds.h's sound has its swi
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */
 int  core_end_of_request(int set);               /* the end of a request heard on the Echo (micend.h: MICEND_*), -1 reads */
 int  core_stop_ends_listening(int set);          /* "<wake word>, stop" also ends listening (main.c stop_word), -1 reads */
+int  core_stop_check(int set);                   /* "<wake word>, stop" checked before it is acted on (main.c stop_keyword), -1 reads */
 int  core_answer_by_voice(int set);              /* "<wake word>, answer" also answers a Drop In or a plugin's call (main.c
                                                     core_transcript; a phone's always), -1 reads */
 int  core_bt_announce(int set);                  /* same: "Connected to <name>" spoken (the chime: its own sound) */
@@ -265,8 +267,8 @@ size_t core_tts_queued(void);                               /* bytes not yet pla
 void   core_timer_finished(const char *id, const char *name, unsigned total);
 void   core_timer_cancelled(const char *id);
 /* Running timers (lock held): Home Assistant's started and updated events (a pause, a resume, time added) with the
- * seconds left, so the Echo can say which ends next; finished and cancelled ones go, and so does one Home Assistant
- * never finished (it restarted and forgot it) a while after its end.  core_timer_next: 1 and the one that ends first
+ * seconds left, so the Echo can say which ends next; finished and cancelled ones go, and one Home Assistant
+ * does not finish (it restarted and forgot it) rings here by itself.  core_timer_next: 1 and the one that ends first
  * among those not paused (left_ms: until it ends; total: the length it was set for, without time added; name: "" for
  * "a timer for 5 minutes"); 0 when none runs */
 void   core_timer_running(const char *id, const char *name, unsigned total, unsigned left, int active);
@@ -276,6 +278,14 @@ int    core_timer_next(char *name, size_t cap, unsigned *total, long long *left_
  * or what is left (paused).  The count */
 struct core_timer { char name[64]; unsigned total; int active; long long end_ms, left_ms; };
 int    core_timers_running(struct core_timer *t, int max);
+/* The Echo's own alarms (lock held; alarmclock.h), kept across a restart and rung without Home Assistant as a finished
+ * timer rings.  put: adds or replaces ID, 0 or -1 with the reason.  remove: an alarm, or a timer that Home Assistant
+ * forgot, ringing or not; 1 if there was one.  snooze: again in MINUTES, ID or ("") every alarm that rings now; how
+ * many.  json: {"now","clock" (set),"alarms","timers","ringing","past"}, its length, -1 if it did not fit */
+int    core_alarm_put(const char *id, const char *at, const char *days, const char *label, int volume, int on, char *err, size_t cap);
+int    core_alarm_remove(const char *id);
+int    core_alarm_snooze(const char *id, int minutes);
+int    core_alarms_json(char *out, size_t cap);
 void   core_alarm_stop(const char *why);                    /* every ringing timer; why: for the log */
 /* Lock held.  A "stop" another Echo heard ends the ring here (ringstop.c): as stop_word would, a run this Echo's own wake
  * word opened over the ring is dropped (listening) or starts none (its round still runs) */

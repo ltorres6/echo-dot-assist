@@ -13,6 +13,7 @@ finished timer rings, how to stop it, which sound it plays, and how to see runni
 - [Stopping a ringing timer](#stopping-a-ringing-timer)
 - [The timer sound](#the-timer-sound)
 - [Timers in Home Assistant](#timers-in-home-assistant)
+- [Alarms that ring without Home Assistant](#alarms-that-ring-without-home-assistant)
 - [When something goes wrong](#when-something-goes-wrong)
 
 The settings are on the [settings page](Settings-page.md) under **Voice › Timers**:
@@ -131,8 +132,10 @@ passes them on as three sensors:
 
 - They follow the timer as it starts, pauses, resumes, gets time added or taken off, is cancelled or rings.
 - A paused timer is left out. With no running timer (or only paused ones), all three are unknown.
-- If Home Assistant restarts while a timer runs, it forgets the timer and never rings it. The Echo drops it
-  10 seconds after its end.
+- If Home Assistant restarts while a timer runs, it forgets the timer. The Echo does not: it rings the timer itself,
+  3 seconds after its end. The Echo also keeps its timers through a restart of its own.
+- Home Assistant cannot cancel a timer it forgot. The action `esphome.<name>_alarm_remove` can, with the timer's id from
+  `esphome.<name>_alarms` (see [below](#alarms-that-ring-without-home-assistant)).
 
 Because "Next timer" is a fixed point in time, a countdown on a dashboard or another device needs no update every
 second. The seconds left on the kitchen's next timer, for a template sensor or a display (again with an example
@@ -142,6 +145,42 @@ entity id):
 "{{ (as_timestamp(states('sensor.kitchen_echo_next_timer')) - now().timestamp()) | round(0) | int(0) if
     has_value('sensor.kitchen_echo_next_timer') else 0 }}"
 ```
+
+## Alarms that ring without Home Assistant
+
+The Echo keeps alarms of its own and rings them by its own clock. Home Assistant sets them and can ask for them, but it
+does not have to run when one rings. There are four actions (the names here are examples: use your Echo's):
+
+| Action | What it does |
+|---|---|
+| `esphome.bedroom_echo_alarm_set` | Adds an alarm, or changes the one with the same `id`. |
+| `esphome.bedroom_echo_alarm_remove` | Removes the alarm with that `id`. If it rings, it stops. |
+| `esphome.bedroom_echo_alarm_snooze` | Rings an alarm again after `minutes` (1 to 720). An empty `id` means every alarm that rings now. |
+| `esphome.bedroom_echo_alarms` | Answers with the alarms and timers of the Echo, what rings now, and how the last alarms ended. |
+
+```yaml
+# wake up at 6:30 on weekdays, at 40 % volume
+action: esphome.bedroom_echo_alarm_set
+data:
+  id: wake_up              # your own name for it, up to 39 characters
+  time: "06:30"            # 24 hours, in the Echo's time zone
+  days: mon tue wed thu fri
+  label: Wake up           # what "Ringing timers" shows; empty for the time
+  volume: 40               # 0 for the volume of the timers
+  enabled: true
+```
+
+- **`days`** takes weekdays (`mon tue`), one date (`2026-12-24`), or nothing for the next time the clock shows that time.
+- **An action that cannot be done fails with the reason**, for example a time that has passed.
+- **It rings as a finished timer does:** the same sound, ringing time, lights and ways to stop it.
+- **The Echo keeps up to 16 alarms, also through a restart.** If it was off at an alarm's time, it rings when it is back
+  within ten minutes. After that the alarm counts as missed, and `alarms` lists it so.
+- **After a power cut the Echo has to learn the time first.** An Echo Dot has no battery for its clock. Until Home
+  Assistant is back, or [Time from the internet](In-Home-Assistant.md#time-from-the-internet) has set the clock, no
+  alarm rings.
+- **A volume of its own** needs **even volume steps** (on by default) or **separate volumes**
+  (see [Music and volume](Music-and-volume.md)). Without both, an alarm rings at the volume of the Echo.
+- Where the Echo has an encryption key, only Home Assistant's own connection can use these actions.
 
 ## When something goes wrong
 
@@ -158,5 +197,5 @@ The ringing Echo did not hear you, so another one answered: switch on
 
 ### A timer never rang
 
-Home Assistant restarted while it ran: Home Assistant forgets its timers when it restarts, and the Echo cannot ring
-a timer Home Assistant no longer has.
+The Echo rings a timer even when Home Assistant has restarted. It cannot do that if it was off at the timer's end and
+came back more than ten minutes later, or if a power cut took its clock and nothing has set it since.

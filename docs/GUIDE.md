@@ -10,6 +10,10 @@ each one points to the page that has it now.
 
 Now on the wiki: [Talking to your Echo](https://github.com/Gamer92000/echo-dot-assist/wiki/Talking-to-your-Echo), [Timers](https://github.com/Gamer92000/echo-dot-assist/wiki/Timers).
 
+### Alarms
+
+Now on the wiki: [Timers › Alarms that ring without Home Assistant](https://github.com/Gamer92000/echo-dot-assist/wiki/Timers#alarms-that-ring-without-home-assistant).
+
 ## Wake word
 
 Now on the wiki: [Wake words](https://github.com/Gamer92000/echo-dot-assist/wiki/Wake-words), [The start of a request after the wake word](https://github.com/Gamer92000/echo-dot-assist/wiki/Wake-word-end).
