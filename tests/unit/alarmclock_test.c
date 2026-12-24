@@ -48,6 +48,14 @@ int main(void)
     CHECK(alarm_due(&b, at(2026, 12, 25, 9, 0), &i, &t) == 2 && t == at(2026, 12, 25, 6, 30), "back at 9: missed");
     CHECK(alarm_next(&b.a[1], at(2026, 12, 25, 9, 0)) == at(2026, 12, 28, 6, 30), "and it goes on on Monday");
 
+    /* put off before its time, again and again (Home Assistant plays music for it): silent, then it rings */
+    long long nine = at(2026, 12, 28, 6, 30);
+    CHECK(alarm_snooze(&b, "b", nine + 60) && alarm_next(&b.a[1], nine - 30) == nine + 60 && !alarm_due(&b, nine, &i, &t)
+          && !alarm_due(&b, nine + 59, &i, &t), "put off before its time: silent at it");
+    CHECK(alarm_snooze(&b, "b", nine + 120) && !alarm_due(&b, nine + 119, &i, &t) && alarm_due(&b, nine + 120, &i, &t) == 1
+          && i == 1 && t == nine + 120, "put off again, then left alone: it rings");
+    CHECK(alarm_next(&b.a[1], nine + 120) == at(2026, 12, 29, 6, 30) && b.a[1].on, "and on Tuesday as ever");
+
     /* a clock at 1970 (a power cut): what was dealt with lies ahead, nothing is due */
     CHECK(!alarm_due(&b, 60, &i, &t), "nothing rings while the clock is at 1970");
 

@@ -155,7 +155,7 @@ does not have to run when one rings. There are four actions (the names here are 
 |---|---|
 | `esphome.bedroom_echo_alarm_set` | Adds an alarm, or changes the one with the same `id`. |
 | `esphome.bedroom_echo_alarm_remove` | Removes the alarm with that `id`. If it rings, it stops. |
-| `esphome.bedroom_echo_alarm_snooze` | Rings an alarm again after `minutes` (1 to 720). An empty `id` means every alarm that rings now. |
+| `esphome.bedroom_echo_alarm_snooze` | Rings an alarm again after `minutes` (1 to 720). An empty `id` means every alarm that rings now. With an `id` it also puts off an alarm that does not ring yet. |
 | `esphome.bedroom_echo_alarms` | Answers with the alarms and timers of the Echo, what rings now, and how the last alarms ended. |
 
 ```yaml
