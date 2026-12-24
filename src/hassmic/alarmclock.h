@@ -30,7 +30,7 @@ int alarm_put(struct alarmbook *b, const char *id, const char *at, const char *d
               int on, long long now, char *err, size_t cap);
 int alarm_find(const struct alarmbook *b, const char *id);              /* its index, -1 none */
 int alarm_remove(struct alarmbook *b, const char *id);                  /* 1 if it was there */
-int alarm_snooze(struct alarmbook *b, const char *id, long long until); /* 1 if it is there */
+int alarm_snooze(struct alarmbook *b, const char *id, long long until); /* not before then, and then; 1 if it is there */
 
 long long alarm_next(const struct alarm *a, long long after);   /* its first ring after AFTER, ALARM_NEVER none */
 long long alarm_wake(const struct alarmbook *b);                /* when alarm_due next has something, ALARM_NEVER */

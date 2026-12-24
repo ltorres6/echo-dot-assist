@@ -51,7 +51,7 @@ static long long planned(const struct alarm *a, long long after)
 
 long long alarm_next(const struct alarm *a, long long after)
 {
-    long long at = planned(a, after);
+    long long at = planned(a, a->since > after ? a->since : after);
     return a->snooze > after && (at == ALARM_NEVER || a->snooze < at) ? a->snooze : at;
 }
 
@@ -112,6 +112,9 @@ int alarm_snooze(struct alarmbook *b, const char *id, long long until)
     int i = alarm_find(b, id);
     if (i < 0) return 0;
     b->a[i].snooze = until;
+    /* its own times until then are put off with it.  Whoever sounds an alarm in another way (Home Assistant, music)
+     * snoozes it a minute or two on, again and again: the Echo keeps silent, and rings when that stops coming */
+    if (b->a[i].since < until - 1) b->a[i].since = until - 1;
     return 1;
 }
 
